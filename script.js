@@ -1,6 +1,6 @@
 const API = window.location.origin && window.location.origin.startsWith("http")
   ? window.location.origin
-  : "http://127.0.0.1:5000";
+  : "https://goatlistsite.onrender.com";
 const ADMIN_ID = 6795794125;
 const STORAGE_KEY = "goatfiles_session_user";
 const PREFS_KEY = "goatfiles_ui_prefs_v3";
