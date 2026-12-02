@@ -142,18 +142,6 @@ def build_register_bot_url(code: str = "") -> str:
     return f"https://t.me/{bot_user}"
 
 
-def build_site_url(code: str = "") -> str:
-    base = (SITE_URL or "").strip()
-    if not base:
-        return ""
-    if not base.startswith("http://") and not base.startswith("https://"):
-        base = f"https://{base}"
-    if code:
-        sep = "&" if "?" in base else "?"
-        return f"{base}{sep}auth_code={code}"
-    return base
-
-
 def get_client_ip(req) -> str:
     forwarded = req.headers.get("X-Forwarded-For", "")
     if forwarded:
@@ -1415,19 +1403,14 @@ def on_message(msg: dict):
             already_registered = str(uid) in db.get("users", {})
             reg_time = db["users"][str(uid)].get("reg_time", "—") if already_registered else ""
 
-        site_url = build_site_url()
-        site_btn = [[{"text": "🌐 Открыть сайт GoatList", "url": site_url}]] if site_url else []
-
         if already_registered and not sess:
             tg_api("sendMessage", {
                 "chat_id": chat_id,
                 "text": (
                     "Вы уже зарегистрированы в <b>GoatList</b>.\n"
-                    f"Дата регистрации: <code>{reg_time}</code>\n"
-                    "Нажмите кнопку ниже, чтобы перейти на сайт."
+                    f"Дата регистрации: <code>{reg_time}</code>"
                 ),
                 "parse_mode": "HTML",
-                "reply_markup": {"inline_keyboard": site_btn} if site_btn else None,
             })
             return
 
@@ -1456,10 +1439,9 @@ def on_message(msg: dict):
                 "text": (
                     "<b>GoatList</b>\n"
                     f"Бот <code>@{REGISTER_BOT_USERNAME}</code> активен.\n"
-                    "Для входа нажмите кнопку на сайте, чтобы открыть ссылку регистрации."
+                    "Для входа откройте ссылку регистрации на сайте."
                 ),
                 "parse_mode": "HTML",
-                "reply_markup": {"inline_keyboard": site_btn} if site_btn else None,
             })
 
 
@@ -1543,9 +1525,6 @@ def on_callback(cb: dict):
                 "reply_markup": {"inline_keyboard": []},
             })
 
-        site_url = build_site_url()
-        reply_markup = {"inline_keyboard": [[{"text": "🌐 Вернуться на сайт GoatList", "url": site_url}]]} if site_url else None
-
         tg_api("answerCallbackQuery", {"callback_query_id": cb_id, "text": "Подтверждено"})
         tg_api("sendMessage", {
             "chat_id": chat_id,
@@ -1555,7 +1534,6 @@ def on_callback(cb: dict):
                 f"<code>{captcha}</code>"
             ),
             "parse_mode": "HTML",
-            "reply_markup": reply_markup,
         })
 
 
