@@ -52,6 +52,9 @@ db_lock = threading.Lock()
 pin_push_lock = threading.Lock()
 last_pin_push_ts = 0.0
 
+_BOT_POLLING_STARTED = False
+_BOT_POLLING_LOCK = threading.Lock()
+
 
 def now_str() -> str:
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -329,9 +332,9 @@ def save_db(data: dict, push_pin: bool = True, force_pin: bool = False) -> None:
             pass
 
 
-def tg_api(method: str, payload: dict) -> dict:
+def tg_api(method: str, payload: dict | None = None) -> dict:
     try:
-        r = requests.post(f"{TG_API}/{method}", json=payload, timeout=20)
+        r = requests.post(f"{TG_API}/{method}", json=payload or {}, timeout=20)
         return r.json()
     except Exception as e:
         return {"ok": False, "description": str(e)}
@@ -382,8 +385,6 @@ def sync_and_pin_database_txt(data: dict, force: bool = False) -> None:
         online_now=cur_online,
     )
 
-    # Отправляем все 4 файла базы в админский Telegram-канал:
-    # database_app.txt, database_users.txt, goatfiles.db, data.json
     send_single_doc_to_channel(target_chat, USERS_TXT_FILE, "database_users.txt", "👥 <code>database_users.txt</code>")
     send_single_doc_to_channel(target_chat, GOATFILES_DB_FILE, "goatfiles.db", "🗄 <code>goatfiles.db</code>")
     send_single_doc_to_channel(target_chat, JSON_DB_FILE, "data.json", "📄 <code>data.json</code>")
@@ -994,7 +995,9 @@ def on_message(msg: dict):
     if not chat_id:
         return
 
-    if text == "/update_db":
+    cmd_name = text.split()[0].split("@")[0].lower() if text else ""
+
+    if cmd_name == "/update_db":
         if int(chat_id) == ADMIN_ID:
             handle_update_db_command(chat_id)
         else:
@@ -1004,7 +1007,7 @@ def on_message(msg: dict):
             })
         return
 
-    if text == "/stats":
+    if cmd_name == "/stats":
         if int(chat_id) == ADMIN_ID:
             with db_lock:
                 db = load_db()
@@ -1022,7 +1025,7 @@ def on_message(msg: dict):
             })
         return
 
-    if text.startswith("/start"):
+    if cmd_name == "/start":
         parts = text.split(maxsplit=1)
         code = parts[1].strip() if len(parts) > 1 else ""
         uid = int(from_user.get("id") or chat_id)
@@ -1070,7 +1073,7 @@ def on_message(msg: dict):
                 "chat_id": chat_id,
                 "text": (
                     "<b>GoatFiles</b>\n"
-                    "Для входа перейдите на сайт и откройте персональную ссылку регистрации."
+                    "Бот активен! Для входа перейдите на сайт и откройте ссылку регистрации."
                     f"{site_line}"
                 ),
                 "parse_mode": "HTML",
@@ -1155,16 +1158,20 @@ def on_callback(cb: dict):
 
 
 def polling_thread():
+    tg_api("deleteWebhook", {"drop_pending_updates": False})
     offset = None
     while True:
         try:
-            params = {"timeout": 30}
+            params = {"timeout": 25}
             if offset is not None:
                 params["offset"] = offset
-            r = requests.get(f"{TG_API}/getUpdates", params=params, timeout=40)
+            r = requests.get(f"{TG_API}/getUpdates", params=params, timeout=35)
             payload = r.json()
             if not payload.get("ok"):
-                time.sleep(2)
+                err_code = payload.get("error_code")
+                desc = str(payload.get("description") or "")
+                print(f"[BOT POLLING WARN] code={err_code} desc={desc}", flush=True)
+                time.sleep(6 if err_code == 409 else 3)
                 continue
 
             for upd in payload.get("result", []):
@@ -1173,18 +1180,29 @@ def polling_thread():
                     on_message(upd["message"])
                 elif "callback_query" in upd:
                     on_callback(upd["callback_query"])
-        except Exception:
-            time.sleep(2)
+        except Exception as e:
+            print(f"[BOT POLLING EXC] {e}", flush=True)
+            time.sleep(3)
 
+
+def ensure_bot_polling_started() -> None:
+    global _BOT_POLLING_STARTED
+    with _BOT_POLLING_LOCK:
+        if _BOT_POLLING_STARTED:
+            return
+        with db_lock:
+            init_db = load_db()
+            write_database_app_txt(init_db)
+            write_users_txt(init_db)
+            write_goatfiles_db_file(init_db)
+        threading.Thread(target=polling_thread, daemon=True).start()
+        _BOT_POLLING_STARTED = True
+        print("[BOT] Polling thread started", flush=True)
+
+
+ensure_bot_polling_started()
 
 if __name__ == "__main__":
-    with db_lock:
-        init_db = load_db()
-        write_database_app_txt(init_db)
-        write_users_txt(init_db)
-        write_goatfiles_db_file(init_db)
-
-    threading.Thread(target=polling_thread, daemon=True).start()
     port = int(os.environ.get("PORT", 5000))
-    print(f"GoatFiles server running on {SITE_URL} (port {port}) | DB TXT: {DATABASE_TXT_FILE}")
+    print(f"GoatFiles server running on {SITE_URL} (port {port}) | DB TXT: {DATABASE_TXT_FILE}", flush=True)
     app.run(host="0.0.0.0", port=port, debug=False)
