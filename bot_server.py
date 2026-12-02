@@ -161,6 +161,12 @@ def normalize_db_dict(raw: dict) -> dict:
     return data
 
 
+def has_meaningful_data(data: dict) -> bool:
+    if not isinstance(data, dict):
+        return False
+    return bool(data.get("items")) or bool(data.get("users")) or bool(data.get("sessions"))
+
+
 def prune_and_get_online(db: dict) -> tuple[int, int, str]:
     now_ts = time.time()
     visitors = db.setdefault("active_visitors", {})
@@ -317,9 +323,7 @@ def write_all_derived_files(data: dict) -> None:
 
 def load_db() -> dict:
     if not os.path.exists(JSON_DB_FILE):
-        data = default_data()
-        save_db(data, push_pin=False, write_derived=True)
-        return data
+        return default_data()
     try:
         with open(JSON_DB_FILE, "r", encoding="utf-8") as f:
             raw = json.load(f)
@@ -327,13 +331,15 @@ def load_db() -> dict:
             raise ValueError("Invalid JSON root")
         return normalize_db_dict(raw)
     except Exception:
-        data = default_data()
-        save_db(data, push_pin=False, write_derived=True)
-        return data
+        return default_data()
 
 
 def save_db(data: dict, push_pin: bool = True, force_pin: bool = False, write_derived: bool = True) -> None:
     normalized = normalize_db_dict(data)
+    if not has_meaningful_data(normalized):
+        print("[DB] Skip saving empty database", flush=True)
+        return
+
     tmp_path = JSON_DB_FILE + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(normalized, f, ensure_ascii=False, indent=2)
@@ -390,7 +396,7 @@ def restore_db_from_channel_if_needed() -> bool:
         return False
 
     found_docs: dict[str, str] = {}
-    for msg_id in range(int(pinned_id), max(1, int(pinned_id) - 10), -1):
+    for msg_id in range(int(pinned_id), max(1, int(pinned_id) - 15), -1):
         fwd = tg_api("forwardMessage", {
             "chat_id": ADMIN_ID,
             "from_chat_id": target_chat,
@@ -415,9 +421,10 @@ def restore_db_from_channel_if_needed() -> bool:
         if raw_json:
             try:
                 parsed = json.loads(raw_json.decode("utf-8"))
-                if isinstance(parsed, dict) and (parsed.get("users") or parsed.get("items") or parsed.get("sessions")):
-                    save_db(normalize_db_dict(parsed), push_pin=False, write_derived=True)
-                    print("[DB] Restored data.json from channel", flush=True)
+                normalized = normalize_db_dict(parsed)
+                if has_meaningful_data(normalized):
+                    save_db(normalized, push_pin=False, write_derived=True)
+                    print("[DB] Restored non-empty data.json from channel", flush=True)
                     return True
             except Exception:
                 pass
@@ -436,9 +443,9 @@ def restore_db_from_channel_if_needed() -> bool:
                         "online_stats": parsed_db.get("online_stats") or {"max_online": 0, "max_online_at": ""},
                         "items": parsed_db.get("posts") or parsed_db.get("items") or [],
                     })
-                    if merged["users"] or merged["items"]:
+                    if has_meaningful_data(merged):
                         save_db(merged, push_pin=False, write_derived=True)
-                        print("[DB] Restored from goatfiles.db in channel", flush=True)
+                        print("[DB] Restored non-empty goatfiles.db from channel", flush=True)
                         return True
             except Exception:
                 pass
@@ -469,7 +476,12 @@ def send_single_doc_to_channel(chat_id: str | int, filepath: str, download_name:
 
 def sync_and_pin_database_txt(data: dict, force: bool = False) -> None:
     global last_pin_push_ts
-    write_all_derived_files(data)
+    normalized = normalize_db_dict(data)
+    if not has_meaningful_data(normalized):
+        print("[DB] Skip pushing empty database to channel", flush=True)
+        return
+
+    write_all_derived_files(normalized)
 
     target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
     if not target_chat:
@@ -481,11 +493,11 @@ def sync_and_pin_database_txt(data: dict, force: bool = False) -> None:
             return
         last_pin_push_ts = now_ts
 
-    cur_online, _, _ = prune_and_get_online(data)
+    cur_online, _, _ = prune_and_get_online(normalized)
     caption = PIN_CAPTION_TEMPLATE.format(
         updated_at=now_str(),
-        users_count=len(data.get("users", {})),
-        posts_count=len(data.get("items", [])),
+        users_count=len(normalized.get("users", {})),
+        posts_count=len(normalized.get("items", [])),
         online_now=cur_online,
     )
 
@@ -709,7 +721,8 @@ def api_presence_ping():
             "ip": client_ip,
         }
         cur_online, max_online, max_at = prune_and_get_online(db)
-        save_db(db, push_pin=(max_online > prev_max), write_derived=(max_online > prev_max))
+        if max_online > prev_max and has_meaningful_data(db):
+            save_db(db, push_pin=True, write_derived=True)
 
     return jsonify({
         "ok": True,
@@ -1010,7 +1023,8 @@ def handle_update_db_command(chat_id: int | str) -> int:
                 it["desc"] = cleaned
                 updated_count += 1
 
-        save_db(db, push_pin=True, force_pin=True, write_derived=True)
+        if has_meaningful_data(db):
+            save_db(db, push_pin=True, force_pin=True, write_derived=True)
 
     tg_api("sendMessage", {
         "chat_id": chat_id,
@@ -1124,7 +1138,8 @@ def on_message(msg: dict):
         if int(chat_id) == ADMIN_ID:
             with db_lock:
                 db = load_db()
-                write_all_derived_files(db)
+                if has_meaningful_data(db):
+                    write_all_derived_files(db)
             for part in format_admin_stats(db):
                 tg_api("sendMessage", {
                     "chat_id": chat_id,
@@ -1306,7 +1321,7 @@ def ensure_bot_polling_started() -> None:
         with db_lock:
             restored = restore_db_from_channel_if_needed()
             init_db = load_db()
-            if not restored:
+            if not restored and has_meaningful_data(init_db):
                 write_all_derived_files(init_db)
         threading.Thread(target=polling_thread, daemon=True).start()
         _BOT_POLLING_STARTED = True
