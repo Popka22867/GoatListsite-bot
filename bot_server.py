@@ -12,20 +12,23 @@ from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
 # ========================================================================
-# ⚙️ ССЫЛКИ, ТОКЕНЫ И КОНФИГУРАЦИЯ (В САМОМ ВЕРХУ)
+# ⚙️ КОНФИГУРАЦИЯ, ТОКЕНЫ И ССЫЛКИ (В САМОМ ВЕРХУ)
 # ========================================================================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAHAGLAt08cVN7d1V3iLWZlhra_B1QH9x2E")
-REGISTER_BOT_USERNAME = os.environ.get("REGISTER_BOT_USERNAME", "registergoat_bot")
+REGISTER_BOT_USERNAME = os.environ.get("REGISTER_BOT_USERNAME", "goatfiles_bot")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "6795794125"))
 
-# Канал для постов и всех файлов базы (database_app.txt, database_users.txt, goatfiles.db, data.json)
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "@sojfhowornbcj7282")
 STORAGE_CHANNEL_ID = os.environ.get("STORAGE_CHANNEL_ID", CHANNEL_ID)
 ADMIN_DB_CHANNEL_ID = os.environ.get("ADMIN_DB_CHANNEL_ID", CHANNEL_ID)
 
 SITE_URL = os.environ.get("SITE_URL", "https://goatlistsite.onrender.com")
 CHANNEL_LINK = os.environ.get("CHANNEL_LINK", "https://t.me/goat1488_67")
+
 ONLINE_TTL_SECONDS = 75
+POLL_TIMEOUT_SECONDS = 25
+CONFLICT_RETRY_DELAY = 8
+ERROR_RETRY_DELAY = 3
 
 PIN_DISABLE_NOTIFICATION = True
 PIN_CAPTION_TEMPLATE = (
@@ -46,6 +49,7 @@ os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
+
 app = Flask(__name__)
 CORS(app)
 
@@ -161,7 +165,8 @@ def prune_and_get_online(db: dict) -> tuple[int, int, str]:
     now_ts = time.time()
     visitors = db.setdefault("active_visitors", {})
     alive = {
-        k: v for k, v in visitors.items()
+        k: v
+        for k, v in visitors.items()
         if (now_ts - float(v.get("last_ping", 0))) <= ONLINE_TTL_SECONDS
     }
     db["active_visitors"] = alive
@@ -304,10 +309,16 @@ def write_database_app_txt(data: dict) -> None:
     os.replace(tmp_path, DATABASE_TXT_FILE)
 
 
+def write_all_derived_files(data: dict) -> None:
+    write_goatfiles_db_file(data)
+    write_users_txt(data)
+    write_database_app_txt(data)
+
+
 def load_db() -> dict:
     if not os.path.exists(JSON_DB_FILE):
         data = default_data()
-        save_db(data, push_pin=False)
+        save_db(data, push_pin=False, write_derived=True)
         return data
     try:
         with open(JSON_DB_FILE, "r", encoding="utf-8") as f:
@@ -317,22 +328,22 @@ def load_db() -> dict:
         return normalize_db_dict(raw)
     except Exception:
         data = default_data()
-        save_db(data, push_pin=False)
+        save_db(data, push_pin=False, write_derived=True)
         return data
 
 
-def save_db(data: dict, push_pin: bool = True, force_pin: bool = False) -> None:
+def save_db(data: dict, push_pin: bool = True, force_pin: bool = False, write_derived: bool = True) -> None:
     normalized = normalize_db_dict(data)
     tmp_path = JSON_DB_FILE + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(normalized, f, ensure_ascii=False, indent=2)
     os.replace(tmp_path, JSON_DB_FILE)
-    try:
-        write_goatfiles_db_file(normalized)
-        write_users_txt(normalized)
-        write_database_app_txt(normalized)
-    except Exception:
-        pass
+
+    if write_derived:
+        try:
+            write_all_derived_files(normalized)
+        except Exception:
+            pass
 
     if push_pin:
         try:
@@ -365,18 +376,18 @@ def download_tg_file_bytes(file_id: str) -> bytes | None:
     return None
 
 
-def restore_db_from_channel_if_needed() -> None:
+def restore_db_from_channel_if_needed() -> bool:
     target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
     if not target_chat or not ADMIN_ID:
-        return
+        return False
 
     chat_info = tg_api("getChat", {"chat_id": target_chat})
     if not chat_info.get("ok"):
-        return
+        return False
     pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
     pinned_id = pinned.get("message_id")
     if not pinned_id:
-        return
+        return False
 
     found_docs: dict[str, str] = {}
     for msg_id in range(int(pinned_id), max(1, int(pinned_id) - 10), -1):
@@ -405,9 +416,9 @@ def restore_db_from_channel_if_needed() -> None:
             try:
                 parsed = json.loads(raw_json.decode("utf-8"))
                 if isinstance(parsed, dict) and (parsed.get("users") or parsed.get("items") or parsed.get("sessions")):
-                    save_db(normalize_db_dict(parsed), push_pin=False)
+                    save_db(normalize_db_dict(parsed), push_pin=False, write_derived=True)
                     print("[DB] Restored data.json from channel", flush=True)
-                    return
+                    return True
             except Exception:
                 pass
 
@@ -426,10 +437,13 @@ def restore_db_from_channel_if_needed() -> None:
                         "items": parsed_db.get("posts") or parsed_db.get("items") or [],
                     })
                     if merged["users"] or merged["items"]:
-                        save_db(merged, push_pin=False)
+                        save_db(merged, push_pin=False, write_derived=True)
                         print("[DB] Restored from goatfiles.db in channel", flush=True)
+                        return True
             except Exception:
                 pass
+
+    return False
 
 
 def send_single_doc_to_channel(chat_id: str | int, filepath: str, download_name: str, caption: str = "") -> int | None:
@@ -455,9 +469,7 @@ def send_single_doc_to_channel(chat_id: str | int, filepath: str, download_name:
 
 def sync_and_pin_database_txt(data: dict, force: bool = False) -> None:
     global last_pin_push_ts
-    write_database_app_txt(data)
-    write_users_txt(data)
-    write_goatfiles_db_file(data)
+    write_all_derived_files(data)
 
     target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
     if not target_chat:
@@ -652,8 +664,17 @@ def publish_item_to_channel(item: dict, local_filepath: str | None) -> tuple[int
 # ================= СТАТИКА / МЕДИА =================
 
 @app.route("/")
+@app.route("/index.html")
 def serve_index():
-    return send_from_directory(BASE_DIR, "index.html")
+    index_path = os.path.join(BASE_DIR, "index.html")
+    if os.path.isfile(index_path):
+        return send_from_directory(BASE_DIR, "index.html")
+    return "GoatFiles server is live (index.html not found).", 200
+
+
+@app.route("/health")
+def serve_health():
+    return jsonify({"ok": True, "status": "live"}), 200
 
 
 @app.route("/<path:filename>")
@@ -688,7 +709,7 @@ def api_presence_ping():
             "ip": client_ip,
         }
         cur_online, max_online, max_at = prune_and_get_online(db)
-        save_db(db, push_pin=(max_online > prev_max))
+        save_db(db, push_pin=(max_online > prev_max), write_derived=(max_online > prev_max))
 
     return jsonify({
         "ok": True,
@@ -714,7 +735,7 @@ def api_auth_start():
             "known_tg_ids_on_ip": known_ids_by_ip,
             "created_at": now_str(),
         }
-        save_db(db, push_pin=False)
+        save_db(db, push_pin=False, write_derived=False)
 
     return jsonify({
         "ok": True,
@@ -772,7 +793,7 @@ def api_auth_verify():
                     if int(uid_str) not in ip_bucket:
                         ip_bucket.append(int(uid_str))
 
-        save_db(db, push_pin=True)
+        save_db(db, push_pin=True, write_derived=True)
         user = db["users"].get(uid_str) or sess["user"]
 
     return jsonify({"ok": True, "user": user})
@@ -881,7 +902,7 @@ def api_add_item():
     with db_lock:
         db = load_db()
         db["items"].insert(0, new_item)
-        save_db(db, push_pin=True)
+        save_db(db, push_pin=True, write_derived=True)
 
     return jsonify({"ok": True, "item": {k: v for k, v in new_item.items() if k != "search_tags"}})
 
@@ -915,7 +936,7 @@ def api_delete_item(item_id: str):
                 except Exception:
                     pass
 
-        save_db(db, push_pin=True)
+        save_db(db, push_pin=True, write_derived=True)
 
     return jsonify({"ok": True, "deleted_id": item_id})
 
@@ -947,7 +968,7 @@ def api_track_download(item_id: str):
             dl_map = u.setdefault("downloaded_files", {})
             dl_map[item_name] = int(dl_map.get(item_name, 0)) + 1
 
-        save_db(db, push_pin=True)
+        save_db(db, push_pin=True, write_derived=True)
 
     return jsonify({"ok": True, "downloads_count": item["downloads_count"]})
 
@@ -989,7 +1010,7 @@ def handle_update_db_command(chat_id: int | str) -> int:
                 it["desc"] = cleaned
                 updated_count += 1
 
-        save_db(db, push_pin=True, force_pin=True)
+        save_db(db, push_pin=True, force_pin=True, write_derived=True)
 
     tg_api("sendMessage", {
         "chat_id": chat_id,
@@ -1103,7 +1124,7 @@ def on_message(msg: dict):
         if int(chat_id) == ADMIN_ID:
             with db_lock:
                 db = load_db()
-                save_db(db, push_pin=False)
+                write_all_derived_files(db)
             for part in format_admin_stats(db):
                 tg_api("sendMessage", {
                     "chat_id": chat_id,
@@ -1235,7 +1256,7 @@ def on_callback(cb: dict):
             sess["captcha"] = captcha
             sess["verified"] = False
             sess["user"] = user_snap
-            save_db(db, push_pin=True)
+            save_db(db, push_pin=True, write_derived=True)
 
         tg_api("answerCallbackQuery", {"callback_query_id": cb_id, "text": "Подтверждено"})
         tg_api("sendMessage", {
@@ -1254,16 +1275,16 @@ def polling_thread():
     offset = None
     while True:
         try:
-            params = {"timeout": 25}
+            params = {"timeout": POLL_TIMEOUT_SECONDS}
             if offset is not None:
                 params["offset"] = offset
-            r = requests.get(f"{TG_API}/getUpdates", params=params, timeout=35)
+            r = requests.get(f"{TG_API}/getUpdates", params=params, timeout=POLL_TIMEOUT_SECONDS + 10)
             payload = r.json()
             if not payload.get("ok"):
                 err_code = payload.get("error_code")
                 desc = str(payload.get("description") or "")
                 print(f"[BOT POLLING WARN] code={err_code} desc={desc}", flush=True)
-                time.sleep(6 if err_code == 409 else 3)
+                time.sleep(CONFLICT_RETRY_DELAY if err_code == 409 else ERROR_RETRY_DELAY)
                 continue
 
             for upd in payload.get("result", []):
@@ -1274,7 +1295,7 @@ def polling_thread():
                     on_callback(upd["callback_query"])
         except Exception as e:
             print(f"[BOT POLLING EXC] {e}", flush=True)
-            time.sleep(3)
+            time.sleep(ERROR_RETRY_DELAY)
 
 
 def ensure_bot_polling_started() -> None:
@@ -1283,11 +1304,10 @@ def ensure_bot_polling_started() -> None:
         if _BOT_POLLING_STARTED:
             return
         with db_lock:
-            restore_db_from_channel_if_needed()
+            restored = restore_db_from_channel_if_needed()
             init_db = load_db()
-            write_database_app_txt(init_db)
-            write_users_txt(init_db)
-            write_goatfiles_db_file(init_db)
+            if not restored:
+                write_all_derived_files(init_db)
         threading.Thread(target=polling_thread, daemon=True).start()
         _BOT_POLLING_STARTED = True
         print("[BOT] Polling thread started", flush=True)
