@@ -63,6 +63,11 @@ last_pin_push_ts = 0.0
 _BOT_POLLING_STARTED = False
 _BOT_POLLING_LOCK = threading.Lock()
 
+META_LINE_RE = re.compile(
+    r"^\s*(?:название|платформа\s*/\s*версия|платформа|версия|теги|функции|more\s*information|ссылка)\s*:",
+    re.IGNORECASE,
+)
+
 
 def now_str() -> str:
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -79,8 +84,22 @@ def clean_description(text: str) -> str:
     if not text:
         return ""
     no_links = re.sub(r"https?://\S+|t\.me/\S+", "", str(text))
-    lines = [line.strip() for line in no_links.splitlines() if line.strip()]
-    return "\n".join(lines)
+    cleaned_lines: list[str] = []
+
+    for raw_line in no_links.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.match(r"^\s*описание\s*:", line, re.IGNORECASE):
+            val = re.sub(r"^\s*описание\s*:\s*", "", line, flags=re.IGNORECASE).strip()
+            if val and val != "—":
+                cleaned_lines.append(val)
+            continue
+        if META_LINE_RE.match(line):
+            continue
+        cleaned_lines.append(line)
+
+    return "\n".join(cleaned_lines).strip()
 
 
 def get_item_msg_ids(item: dict) -> list[int]:
@@ -161,6 +180,18 @@ def normalize_db_dict(raw: dict) -> dict:
     if "items" not in data and isinstance(data.get("posts"), list):
         data["items"] = data["posts"]
     data.setdefault("items", [])
+
+    for it in data["items"]:
+        if isinstance(it, dict):
+            existing_short = (it.get("short_info") or "").strip()
+            existing_desc = (it.get("desc") or "").strip()
+            best_desc = existing_short or existing_desc
+            if best_desc:
+                cleaned = clean_description(best_desc)
+                if cleaned:
+                    it["short_info"] = cleaned
+                    it["desc"] = cleaned
+
     return data
 
 
@@ -785,7 +816,7 @@ def format_channel_caption(item: dict) -> str:
     tags_formatted = ", ".join(f"#{str(t).lstrip('#')}" for t in tags) if tags else "—"
     funcs = item.get("functions") or []
     funcs_formatted = ", ".join(funcs) if funcs else "—"
-    desc = item.get("short_info") or item.get("desc") or "—"
+    desc = clean_description(item.get("short_info") or item.get("desc") or "") or "—"
     more = item.get("more_info") or "—"
     link = item.get("download_url") or "—"
     platform = item.get("platform") or "—"
@@ -1018,6 +1049,10 @@ def api_get_items():
                 continue
 
         clean = {k: v for k, v in it.items() if k != "search_tags"}
+        clean_desc = clean_description(clean.get("short_info") or clean.get("desc") or "")
+        if clean_desc:
+            clean["short_info"] = clean_desc
+            clean["desc"] = clean_desc
         clean["media_url"] = resolve_item_icon_url(clean)
         out.append(clean)
 
@@ -1056,7 +1091,7 @@ def api_add_item():
     else:
         funcs = []
 
-    short_info = (body.get("short_info") or "").strip()
+    short_info = clean_description((body.get("short_info") or "").strip())
     media_type = (body.get("media_type") or "image").strip()
     media_url, local_filepath = save_uploaded_media((body.get("media_url") or "").strip(), media_type)
 
@@ -1197,12 +1232,18 @@ def handle_update_db_command(chat_id: int | str) -> int:
             mids = get_item_msg_ids(it)
             if not mids:
                 continue
-            raw_caption = fetch_channel_message_text(CHANNEL_ID, mids[0]) or fetch_channel_message_text(STORAGE_CHANNEL_ID, mids[0])
-            cleaned = clean_description(raw_caption)
-            if cleaned and it.get("short_info", "") != cleaned and it.get("desc", "") != cleaned:
-                it["short_info"] = cleaned
-                it["desc"] = cleaned
-                updated_count += 1
+
+            current_desc = clean_description(it.get("short_info") or it.get("desc") or "")
+            if not current_desc:
+                raw_caption = fetch_channel_message_text(CHANNEL_ID, mids[0]) or fetch_channel_message_text(STORAGE_CHANNEL_ID, mids[0])
+                cleaned = clean_description(raw_caption)
+                if cleaned:
+                    it["short_info"] = cleaned
+                    it["desc"] = cleaned
+                    updated_count += 1
+            else:
+                it["short_info"] = current_desc
+                it["desc"] = current_desc
 
             cached = fetch_and_save_icon_from_channel(mids[0])
             if cached:
