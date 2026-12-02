@@ -4,812 +4,473 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GoatList</title>
+  <link rel="stylesheet" href="style.css" />
   <style>
-    :root {
-      --bg: #07070b;
-      --card: #11111a;
-      --card-2: #171724;
-      --border: rgba(168, 85, 247, 0.24);
-      --text: #f5f4ff;
-      --muted: #9e9bb8;
-      --accent: #a855f7;
-      --accent-2: #22d3ee;
-      --ok: #22c55e;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-      padding-bottom: 84px;
-    }
-
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: rgba(7, 7, 11, 0.92);
-      backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 800;
-      font-size: 1.25rem;
-      letter-spacing: 0.3px;
-    }
-
-    .brand-badge {
-      width: 30px;
-      height: 30px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      display: grid;
-      place-items: center;
-      color: #07070b;
-      font-size: 0.95rem;
-      font-weight: 900;
-    }
-
-    .online-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: rgba(34, 197, 94, 0.14);
-      border: 1px solid rgba(34, 197, 94, 0.35);
-      color: #86efac;
-      font-size: 0.85rem;
-      font-weight: 600;
-    }
-
-    .online-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--ok);
-    }
-
-    .container {
-      max-width: 1100px;
-      margin: 0 auto;
-      padding: 16px;
-    }
-
-    .locked-panel {
-      display: none;
-      max-width: 460px;
-      margin: 48px auto;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 22px;
-      text-align: center;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .locked-panel.visible {
-      display: flex;
-    }
-
-    .locked-panel h2 {
-      font-size: 1.2rem;
-    }
-
-    .locked-panel p {
-      color: var(--muted);
-      font-size: 0.92rem;
-      line-height: 1.45;
-    }
-
-    .app-content.hidden {
-      display: none;
-    }
-
-    .controls {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-bottom: 16px;
-    }
-
-    .search-input {
-      width: 100%;
-      padding: 12px 14px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      font-size: 0.95rem;
-      outline: none;
-    }
-
-    .search-input:focus {
-      border-color: var(--accent);
-    }
-
-    .filters-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .chip {
-      padding: 7px 14px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      font-size: 0.85rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .chip.active {
-      background: linear-gradient(135deg, var(--accent), #7c3aed);
-      border-color: transparent;
-      color: #fff;
-    }
-
-    .sort-select {
-      padding: 7px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      font-size: 0.85rem;
-      outline: none;
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-      gap: 16px;
-    }
-
-    .item-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      overflow: hidden;
-      display: flex;
-      flex-direction: column;
-    }
-
-    .item-media {
-      width: 100%;
-      aspect-ratio: 16 / 10;
-      background: var(--card-2);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-
-    .item-media img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-
-    .item-body {
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      flex: 1;
-    }
-
-    .item-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .item-title {
-      font-size: 1.08rem;
-      font-weight: 700;
-      color: #c084fc;
-      line-height: 1.3;
-    }
-
-    .fav-btn {
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--text);
-      border-radius: 10px;
-      padding: 4px 8px;
-      cursor: pointer;
-      font-size: 0.9rem;
-    }
-
-    .item-desc {
-      font-size: 0.9rem;
-      color: var(--text);
-      line-height: 1.45;
-      white-space: pre-line;
-    }
-
-    .meta-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-
-    .meta-pill {
-      padding: 4px 9px;
-      border-radius: 8px;
-      background: var(--card-2);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .actions {
-      margin-top: auto;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .btn {
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: none;
-      font-weight: 700;
-      font-size: 0.88rem;
-      cursor: pointer;
-      color: #fff;
-      text-align: center;
-      text-decoration: none;
-    }
-
-    .btn-secondary {
-      background: linear-gradient(135deg, #6d28d9, #06b6d4);
-    }
-
-    .btn-primary {
-      grid-column: 1 / -1;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #07070b;
-    }
-
-    .bottom-nav {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 20;
-      background: rgba(12, 12, 20, 0.95);
-      backdrop-filter: blur(12px);
-      border-top: 1px solid var(--border);
-      padding: 10px 16px;
-      display: flex;
-      justify-content: center;
-      gap: 12px;
-    }
-
-    .nav-btn {
-      padding: 9px 18px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      font-weight: 700;
-      font-size: 0.9rem;
-      cursor: pointer;
-    }
-
-    .nav-btn.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 40;
-      background: rgba(0, 0, 0, 0.82);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-
-    .modal-backdrop.open {
-      display: flex;
-    }
-
-    .modal {
-      width: 100%;
+    .locked-gate-card {
       max-width: 440px;
-      background: var(--card);
-      border: 1px solid var(--border);
+      margin: 48px auto;
+      padding: 20px;
       border-radius: 18px;
-      padding: 18px;
+      background: rgba(18, 16, 32, 0.92);
+      border: 1px solid rgba(168, 115, 255, 0.35);
       display: flex;
       flex-direction: column;
       gap: 12px;
-    }
-
-    .modal h3 {
-      font-size: 1.1rem;
-    }
-
-    .modal p {
-      font-size: 0.9rem;
-      color: var(--muted);
-      line-height: 1.45;
-    }
-
-    .modal input {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--card-2);
-      color: var(--text);
-      font-size: 0.95rem;
-    }
-
-    .modal-actions {
-      display: flex;
-      gap: 8px;
-      justify-content: flex-end;
-      flex-wrap: wrap;
-    }
-
-    .btn-ghost {
-      padding: 9px 14px;
-      border-radius: 11px;
-      border: 1px solid var(--border);
-      background: transparent;
-      color: var(--text);
-      cursor: pointer;
-      font-weight: 600;
-    }
-
-    .empty-state {
-      grid-column: 1 / -1;
       text-align: center;
-      padding: 36px 16px;
-      color: var(--muted);
-      background: var(--card);
-      border: 1px dashed var(--border);
-      border-radius: 16px;
+    }
+    .locked-gate-card.hidden {
+      display: none;
+    }
+    .catalog-locked {
+      display: none !important;
     }
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-badge">G</span>
-      <span>GoatList</span>
-    </div>
-    <div class="online-pill">
-      <span class="online-dot"></span>
-      <span>Онлайн: <strong id="onlineCount">1</strong></span>
-    </div>
-  </header>
+<body data-accent="violet" data-bg-theme="obsidian" data-speed="normal" data-compact="off" class="glow-on sparkles-on">
+  <canvas id="starfieldCanvas" class="starfield-canvas" aria-hidden="true"></canvas>
 
-  <main class="container">
-    <section class="locked-panel" id="lockedPanel">
-      <h2>Доступ закрыт без регистрации</h2>
-      <p>
-        Чтобы открыть каталог GoatList, перейдите в <strong>@registergoat_bot</strong>, нажмите «✅ Да» и введите код из 8 символов.
+  <div id="splash" class="splash">
+    <div class="splash-emblem">✦ G ✦</div>
+  </div>
+
+  <!-- Экран входа через Telegram + 8-символьная капча -->
+  <section id="gateScreen" class="gate hidden">
+    <div class="gate-card">
+      <div class="gate-top">
+        <span class="gate-logo">✦ GoatList</span>
+        <button id="gateToSettingsBtn" class="mini-link-btn" type="button">Settings ⚙</button>
+      </div>
+      <p id="gateSubText" class="gate-sub">
+        Доступ к каталогу открыт только после регистрации: подтвердите вход в боте и введите капчу из 8 символов.
       </p>
-      <button class="btn btn-primary" id="openAuthFromPanelBtn">Войти через @registergoat_bot</button>
-    </section>
 
-    <div class="app-content hidden" id="appContent">
-      <section class="controls">
+      <button id="gateStartBtn" class="btn-accent" type="button">
+        Войти через Telegram
+      </button>
+
+      <div id="gateLinkBox" class="box-surface hidden">
+        <div class="box-label">1. Перейдите в бота и нажмите «Да»:</div>
+        <a id="gateBotLink" class="bot-url" href="#" target="_blank" rel="noopener noreferrer">
+          Открыть @registergoat_bot
+        </a>
+        <div id="gateWaitText" class="ok-text">Ожидание подтверждения в Telegram...</div>
+      </div>
+
+      <div id="gateCaptchaBox" class="box-surface hidden">
+        <div class="box-label">2. Введите 8 символов капчи из сообщения бота:</div>
         <input
-          id="searchInput"
-          class="search-input"
-          type="search"
-          placeholder="Поиск в GoatList..."
+          id="gateCaptchaInput"
+          class="captcha-field"
+          type="text"
+          maxlength="8"
+          placeholder="XXXXXXXX"
           autocomplete="off"
         />
-        <div class="filters-row">
-          <div class="chips" id="platformChips">
-            <button class="chip active" data-platform="All">All</button>
-            <button class="chip" data-platform="Android">Android</button>
-            <button class="chip" data-platform="Windows">Windows</button>
-            <button class="chip" data-platform="iOS">iOS</button>
-            <button class="chip" data-platform="Saved">★ Saved</button>
+        <button id="gateVerifyBtn" class="btn-accent" type="button">
+          Подтвердить
+        </button>
+      </div>
+
+      <div id="gateErr" class="err-text"></div>
+    </div>
+  </section>
+
+  <!-- Основной контейнер -->
+  <div id="shell" class="shell">
+    <header class="header">
+      <div class="brand-group">
+        <span class="brand-word">GoatList</span>
+        <span class="brand-square">✦</span>
+      </div>
+      <div class="online-pill" id="onlineBadge">
+        <span class="online-dot"></span>
+        <span id="onlineText">Online: 1</span>
+      </div>
+    </header>
+
+    <!-- ЭКРАН 1: LIBRARY -->
+    <main id="view-library" class="view active">
+      <section id="authRequiredNotice" class="locked-gate-card">
+        <h3>Требуется регистрация в GoatList</h3>
+        <p class="dim-note">
+          Каталог недоступен без входа. Откройте @registergoat_bot, нажмите «Да» и введите 8-символьный код.
+        </p>
+        <button id="openGateFromCatalogBtn" class="btn-accent" type="button">
+          Пройти регистрацию
+        </button>
+      </section>
+
+      <div id="catalogProtectedArea" class="catalog-locked">
+        <div class="toolbar">
+          <button id="pulseBtn" class="icon-box" type="button" title="Звёздный импульс карточек">
+            <span>✦</span>
+          </button>
+
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+            </svg>
+            <input id="searchField" type="text" placeholder="Search..." autocomplete="off" />
+            <button id="clearFieldBtn" class="clear-x hidden" type="button">✕</button>
           </div>
+
+          <button id="toggleChipsBtn" class="icon-box" type="button" title="Фильтры">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M3 5h18l-7 8v6l-4-2v-4L3 5z"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="chipsBar" class="chips-bar">
+          <button class="chip active" data-os="All" type="button">All</button>
+          <button class="chip" data-os="Android" type="button">Android</button>
+          <button class="chip" data-os="Windows" type="button">Windows</button>
+          <button class="chip" data-os="iOS" type="button">iOS</button>
+          <button class="chip" data-os="Favorites" type="button">★ Saved</button>
+        </div>
+
+        <div class="sort-bar">
+          <label for="sortSelect" id="sortLabel">Сортировка:</label>
           <select id="sortSelect" class="sort-select">
             <option value="new">Сначала новые</option>
             <option value="downloads">По скачиваниям</option>
-            <option value="name">По названию</option>
+            <option value="name">По названию (А-Я)</option>
           </select>
+        </div>
+
+        <div id="catalogList" class="catalog-list"></div>
+      </div>
+    </main>
+
+    <!-- ЭКРАН 2: SETTINGS -->
+    <main id="view-settings" class="view">
+      <div class="settings-top-bar">
+        <h2 id="settingsHeading">Settings</h2>
+        <span class="online-sub" id="settingsOnlineDetail">Online: 1 • Max: 1</span>
+      </div>
+
+      <!-- Профиль -->
+      <section class="surface-card glass-card">
+        <div class="profile-top">
+          <div class="profile-icon">✦</div>
+          <div>
+            <div id="profileTitle" class="profile-title">GoatList Guest</div>
+            <div id="profileMeta" class="profile-meta">Не зарегистрирован</div>
+          </div>
+        </div>
+
+        <div id="settingsAuthBlock">
+          <button id="settingsLoginBtn" class="btn-accent" type="button">
+            Зарегистрироваться через Telegram
+          </button>
+
+          <div id="settingsLinkBox" class="box-surface hidden">
+            <div class="box-label">Перейдите по ссылке и нажмите «Да»:</div>
+            <a id="settingsBotLink" class="bot-url" href="#" target="_blank" rel="noopener noreferrer">
+              Открыть @registergoat_bot
+            </a>
+            <div id="settingsWaitText" class="ok-text">Ожидание подтверждения...</div>
+          </div>
+
+          <div id="settingsCaptchaBox" class="box-surface hidden">
+            <div class="box-label">Введите 8 символов капчи из бота:</div>
+            <input
+              id="settingsCaptchaInput"
+              class="captcha-field"
+              type="text"
+              maxlength="8"
+              placeholder="XXXXXXXX"
+              autocomplete="off"
+            />
+            <button id="settingsVerifyBtn" class="btn-accent" type="button">
+              Подтвердить капчу
+            </button>
+          </div>
+
+          <div id="settingsAuthErr" class="err-text"></div>
+        </div>
+
+        <button id="settingsLogoutBtn" class="btn-muted hidden" type="button">Выйти из аккаунта</button>
+      </section>
+
+      <!-- Язык (RU, UK, EN, JA; при другом -> EN) -->
+      <section class="surface-card glass-card">
+        <div class="section-heading" id="langSectionTitle">Язык / Language</div>
+        <label class="field-stack">
+          <span id="langLabel">Выберите язык (RU / UK / EN / JA)</span>
+          <select id="langSelect">
+            <option value="ru">Русский (RU)</option>
+            <option value="uk">Українська (UK)</option>
+            <option value="en">English (EN)</option>
+            <option value="ja">日本語 (JA)</option>
+          </select>
+        </label>
+        <div id="langFallbackNote" class="dim-note"></div>
+      </section>
+
+      <!-- Анимации, звёздочки и переходы -->
+      <section class="surface-card glass-card">
+        <div class="section-heading" id="animSectionTitle">Анимации и звёздочки</div>
+
+        <label class="toggle-row">
+          <span id="animToggleLabel">Включить анимации</span>
+          <input id="animToggle" type="checkbox" checked />
+        </label>
+
+        <label class="toggle-row">
+          <span id="sparklesToggleLabel">Звёздочки и искры на фоне</span>
+          <input id="sparklesToggle" type="checkbox" checked />
+        </label>
+
+        <div class="cols-2">
+          <label class="field-stack">
+            <span id="speedLabel">Скорость переходов</span>
+            <select id="speedSelect">
+              <option value="normal">Normal</option>
+              <option value="fast">Fast</option>
+              <option value="slow">Slow</option>
+            </select>
+          </label>
+
+          <label class="field-stack">
+            <span id="compactLabel">Плотность карточек</span>
+            <select id="compactSelect">
+              <option value="off">Standard</option>
+              <option value="on">Compact</option>
+            </select>
+          </label>
         </div>
       </section>
 
-      <section class="grid" id="itemsGrid"></section>
-    </div>
-  </main>
+      <!-- Кастомизация своего цвета, градиента, фона и поиска -->
+      <section class="surface-card glass-card">
+        <div class="section-heading" id="customSectionTitle">Свой цвет, градиент и поиск</div>
 
-  <nav class="bottom-nav">
-    <button class="nav-btn active" id="navCatalog">Catalog</button>
-    <button class="nav-btn" id="navLibrary">Library</button>
-    <button class="nav-btn" id="navSettings">Settings</button>
-  </nav>
+        <label class="field-stack">
+          <span id="accentLabel">Пресет цвета</span>
+          <select id="accentSelect">
+            <option value="violet">Neon Violet</option>
+            <option value="cyan">Electric Cyan</option>
+            <option value="emerald">Emerald Pulse</option>
+            <option value="rose">Crimson Rose</option>
+            <option value="amber">Solar Amber</option>
+            <option value="custom">Свой цвет и градиент</option>
+          </select>
+        </label>
 
-  <!-- Модалка обязательной регистрации через @registergoat_bot -->
-  <div class="modal-backdrop" id="authModal">
-    <div class="modal">
-      <h3>Вход в GoatList</h3>
-      <p>
-        Откройте бота <strong>@registergoat_bot</strong>, подтвердите вход и введите 8-символьный код. Без регистрации каталог недоступен.
-      </p>
-      <a
-        id="tgAuthLink"
-        class="btn btn-primary"
-        href="https://t.me/registergoat_bot"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Открыть @registergoat_bot
-      </a>
-      <input
-        id="captchaInput"
-        type="text"
-        maxlength="8"
-        placeholder="Код из 8 символов"
-      />
-      <div class="modal-actions">
-        <button class="btn btn-secondary" id="verifyAuthBtn">Подтвердить код</button>
-      </div>
-    </div>
+        <div class="cols-2">
+          <label class="field-stack">
+            <span id="customColor1Label">Свой цвет 1</span>
+            <input id="customColor1" type="color" value="#a873ff" />
+          </label>
+
+          <label class="field-stack">
+            <span id="customColor2Label">Свой цвет 2 (градиент)</span>
+            <input id="customColor2" type="color" value="#22d3ee" />
+          </label>
+        </div>
+
+        <label class="field-stack">
+          <span id="gradientPresetLabel">Пресет градиента</span>
+          <select id="gradientPresetSelect">
+            <option value="aurora">✦ Aurora Wave</option>
+            <option value="sunset">✦ Neon Sunset</option>
+            <option value="cyber">✦ Cyber Mint</option>
+            <option value="custom">✦ Свои 2 цвета</option>
+          </select>
+        </label>
+
+        <label class="field-stack">
+          <span id="bgThemeLabel">Фон интерфейса</span>
+          <select id="bgThemeSelect">
+            <option value="obsidian">Deep Violet</option>
+            <option value="amoled">Pure AMOLED</option>
+            <option value="slate">Cyber Slate</option>
+          </select>
+        </label>
+
+        <label class="toggle-row">
+          <span id="glowToggleLabel">Свечение фона</span>
+          <input id="glowToggle" type="checkbox" checked />
+        </label>
+
+        <label class="toggle-row">
+          <span id="searchTagsToggleLabel">Поиск по тегам и функциям</span>
+          <input id="searchDeepToggle" type="checkbox" checked />
+        </label>
+
+        <label class="toggle-row">
+          <span id="copyBtnToggleLabel">Кнопка копирования ссылки</span>
+          <input id="showCopyBtnToggle" type="checkbox" checked />
+        </label>
+
+        <button id="resetAppearanceBtn" class="btn-muted" type="button">
+          Сбросить стиль по умолчанию
+        </button>
+      </section>
+
+      <!-- Ссылка на канал -->
+      <section class="surface-card glass-card">
+        <a class="btn-accent" href="https://t.me/goat1488_67" target="_blank" rel="noopener noreferrer">
+          GOATLIST CHANNEL (@goat1488_67)
+        </a>
+      </section>
+
+      <!-- Админ-панель появляется после всех блоков настроек (для ADMIN_ID) -->
+      <section id="adminSection" class="surface-card glass-card admin-border hidden">
+        <div class="admin-bar">
+          <span class="admin-pill">ADMIN PANEL</span>
+          <span class="dim-note">ID: 6795794125</span>
+        </div>
+
+        <form id="createSoftForm" class="stack-form">
+          <label>
+            Название софта *
+            <input id="fName" type="text" placeholder="Например: голда" required />
+          </label>
+
+          <div class="cols-2">
+            <label>
+              Платформа
+              <select id="fPlatform">
+                <option value="Android">Android</option>
+                <option value="Windows">Windows</option>
+                <option value="iOS">iOS</option>
+              </select>
+            </label>
+            <label>
+              Версия
+              <input id="fVersion" type="text" value="1.0" />
+            </label>
+          </div>
+
+          <label>
+            Описание
+            <input id="fShort" type="text" placeholder="Описание софта" />
+          </label>
+
+          <label>
+            Теги (через запятую)
+            <input id="fTags" type="text" placeholder="#пример, #голда, so2" />
+          </label>
+
+          <label>
+            Функции (с новой строки или через запятую)
+            <textarea id="fFuncs" rows="4" placeholder="ESP&#10;AimBot&#10;SkinChanger"></textarea>
+          </label>
+
+          <label>
+            More information
+            <textarea id="fMore" rows="2" placeholder="Дополнительная информация"></textarea>
+          </label>
+
+          <label>
+            Ссылка на файл *
+            <input id="fDownload" type="url" placeholder="https://..." required />
+          </label>
+
+          <div class="cols-2">
+            <label>
+              Тип медиа
+              <select id="fMediaType">
+                <option value="image">Фото</option>
+                <option value="gif">GIF</option>
+                <option value="video">Видео</option>
+              </select>
+            </label>
+            <label>
+              Ссылка на фото / GIF / видео
+              <input id="fMediaUrl" type="url" placeholder="https://..." />
+            </label>
+          </div>
+
+          <label>
+            Прикрепить файл (фото / GIF / видео)
+            <input id="fMediaFile" type="file" accept="image/*,video/*" />
+          </label>
+
+          <label class="check-item">
+            <input id="fChannelPost" type="checkbox" checked />
+            <span>Отправить пост в админский Telegram-канал</span>
+          </label>
+
+          <button class="btn-accent" type="submit">Сохранить и опубликовать</button>
+          <div id="fStatus" class="status-note"></div>
+        </form>
+      </section>
+
+      <footer class="foot-note">
+        <div>GoatList — <a href="https://t.me/goat1488_67" target="_blank">@goat1488_67</a></div>
+        <div>Версия 1.4</div>
+      </footer>
+    </main>
+
+    <!-- Маленькое окошко внизу с Library и Settings -->
+    <nav class="mini-dock" aria-label="Навигация">
+      <button id="dockLibraryBtn" class="dock-tab active" data-tab="library" type="button">
+        <span id="dockLibraryLabel">Library</span>
+      </button>
+      <button id="dockSettingsBtn" class="dock-tab" data-tab="settings" type="button">
+        <span id="dockSettingsLabel">Settings</span>
+      </button>
+    </nav>
   </div>
 
-  <!-- Модалка информации -->
-  <div class="modal-backdrop" id="infoModal">
-    <div class="modal">
-      <h3 id="infoModalTitle">Информация</h3>
-      <p id="infoModalBody"></p>
-      <div class="modal-actions">
-        <button class="btn-ghost" id="closeInfoModal">Закрыть</button>
+  <!-- Toast уведомление -->
+  <div id="toastEl" class="toast hidden"></div>
+
+  <!-- Модальное окно -->
+  <div id="dlgBackdrop" class="dlg-backdrop hidden">
+    <div class="dlg-box">
+      <h3 id="dlgTitle"></h3>
+      <div id="dlgBody" class="dlg-body"></div>
+      <div class="dlg-foot">
+        <button id="dlgCloseBtn" type="button">Continue</button>
       </div>
     </div>
   </div>
 
   <script>
-    const REGISTER_BOT = "registergoat_bot";
-    let allItems = [];
-    let currentPlatform = "All";
-    let currentTab = "catalog";
-    let authCode = "";
-    let currentUser = JSON.parse(localStorage.getItem("goatlist_user") || "null");
-    let favorites = JSON.parse(localStorage.getItem("goatlist_favs") || "[]");
-    let library = JSON.parse(localStorage.getItem("goatlist_lib") || "[]");
-    const visitorId = localStorage.getItem("goatlist_vid") || ("v_" + Math.random().toString(36).slice(2, 10));
-    localStorage.setItem("goatlist_vid", visitorId);
-
-    function isAuthorized() {
-      return Boolean(currentUser && currentUser.id);
-    }
-
-    function saveLocalState() {
-      localStorage.setItem("goatlist_favs", JSON.stringify(favorites));
-      localStorage.setItem("goatlist_lib", JSON.stringify(library));
-      if (currentUser) {
-        localStorage.setItem("goatlist_user", JSON.stringify(currentUser));
-      } else {
-        localStorage.removeItem("goatlist_user");
-      }
-    }
-
-    function applyAuthGuard() {
-      const lockedPanel = document.getElementById("lockedPanel");
-      const appContent = document.getElementById("appContent");
-      const itemsGrid = document.getElementById("itemsGrid");
-
-      if (!isAuthorized()) {
-        allItems = [];
-        itemsGrid.innerHTML = "";
-        appContent.classList.add("hidden");
-        lockedPanel.classList.add("visible");
-        openAuthModal();
-        return false;
-      }
-
-      lockedPanel.classList.remove("visible");
-      appContent.classList.remove("hidden");
-      document.getElementById("authModal").classList.remove("open");
-      return true;
-    }
-
-    async function pingPresence() {
-      try {
-        const res = await fetch("/api/presence/ping", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            visitor_id: visitorId,
-            tg_id: isAuthorized() ? currentUser.id : null
-          })
-        });
-        const data = await res.json();
-        if (data.ok && typeof data.current_online === "number") {
-          document.getElementById("onlineCount").textContent = data.current_online;
-        }
-      } catch (_) {}
-    }
-
-    async function loadItems() {
-      if (!isAuthorized()) {
-        applyAuthGuard();
-        return;
-      }
-      const q = document.getElementById("searchInput").value.trim();
-      const params = new URLSearchParams();
-      if (q) params.set("q", q);
-      if (currentPlatform !== "All" && currentPlatform !== "Saved") {
-        params.set("platform", currentPlatform);
-      }
-      try {
-        const res = await fetch("/api/items?" + params.toString());
-        const data = await res.json();
-        if (data.ok && Array.isArray(data.items)) {
-          allItems = data.items;
-          renderItems();
-        }
-      } catch (_) {
-        document.getElementById("itemsGrid").innerHTML =
-          '<div class="empty-state">Не удалось загрузить каталог GoatList.</div>';
-      }
-    }
-
-    function getFilteredSortedItems() {
-      let list = [...allItems];
-      if (currentTab === "library") {
-        list = list.filter((it) => library.includes(it.id));
-      } else if (currentPlatform === "Saved") {
-        list = list.filter((it) => favorites.includes(it.id));
-      }
-
-      const sortVal = document.getElementById("sortSelect").value;
-      if (sortVal === "downloads") {
-        list.sort((a, b) => (b.downloads_count || 0) - (a.downloads_count || 0));
-      } else if (sortVal === "name") {
-        list.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru"));
-      }
-      return list;
-    }
-
-    function escapeHtml(str) {
-      return String(str || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    function renderItems() {
-      if (!isAuthorized()) {
-        document.getElementById("itemsGrid").innerHTML = "";
-        return;
-      }
-
-      const grid = document.getElementById("itemsGrid");
-      const list = getFilteredSortedItems();
-
-      if (!list.length) {
-        grid.innerHTML = '<div class="empty-state">В GoatList пока нет подходящих записей.</div>';
-        return;
-      }
-
-      grid.innerHTML = list.map((it) => {
-        const isFav = favorites.includes(it.id);
-        const rawMedia = it.media_url || (it.channel_message_id ? `/api/channel-media/${it.channel_message_id}` : "");
-        const desc = it.short_info || it.desc || "";
-        const version = it.version || "";
-        const platform = it.platform || "";
-
-        return `
-          <article class="item-card" data-id="${escapeHtml(it.id)}">
-            <div class="item-media">
-              ${rawMedia ? `<img src="${escapeHtml(rawMedia)}" alt="${escapeHtml(it.name)}" loading="lazy" />` : ""}
-            </div>
-            <div class="item-body">
-              <div class="item-head">
-                <h2 class="item-title">${escapeHtml(it.name || "Без названия")}</h2>
-                <button class="fav-btn" data-action="fav" data-id="${escapeHtml(it.id)}" title="В избранное">
-                  ${isFav ? "★" : "☆"}
-                </button>
-              </div>
-              ${desc ? `<div class="item-desc">${escapeHtml(desc)}</div>` : ""}
-              <div class="meta-tags">
-                ${platform ? `<span class="meta-pill">${escapeHtml(platform)}</span>` : ""}
-                ${version ? `<span class="meta-pill">${escapeHtml(version)}</span>` : ""}
-                <span class="meta-pill">↓ ${Number(it.downloads_count || 0)}</span>
-              </div>
-              <div class="actions">
-                <button class="btn btn-secondary" data-action="funcs" data-id="${escapeHtml(it.id)}">Functions</button>
-                <button class="btn btn-secondary" data-action="more" data-id="${escapeHtml(it.id)}">More info</button>
-                <button class="btn btn-primary" data-action="download" data-id="${escapeHtml(it.id)}">Download</button>
-              </div>
-            </div>
-          </article>
-        `;
-      }).join("");
-    }
-
-    async function openAuthModal() {
-      try {
-        const res = await fetch("/api/auth/start", { method: "POST" });
-        const data = await res.json();
-        authCode = data.code || "";
-        const linkEl = document.getElementById("tgAuthLink");
-        linkEl.href = data.url || `https://t.me/${REGISTER_BOT}`;
-        linkEl.textContent = `Открыть @${data.bot_username || REGISTER_BOT}`;
-      } catch (_) {
-        document.getElementById("tgAuthLink").href = `https://t.me/${REGISTER_BOT}`;
-      }
-      document.getElementById("authModal").classList.add("open");
-    }
-
-    document.getElementById("openAuthFromPanelBtn").addEventListener("click", () => {
-      openAuthModal();
-    });
-
-    document.getElementById("verifyAuthBtn").addEventListener("click", async () => {
-      const captcha = document.getElementById("captchaInput").value.trim().toUpperCase();
-      if (!authCode || captcha.length !== 8) {
-        alert("Введите код из 8 символов из @registergoat_bot");
-        return;
-      }
-      const res = await fetch("/api/auth/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: authCode, captcha })
-      });
-      const data = await res.json();
-      if (data.ok && data.user) {
-        currentUser = data.user;
-        saveLocalState();
-        applyAuthGuard();
-        loadItems();
-      } else {
-        alert(data.error || "Ошибка проверки кода");
-      }
-    });
-
-    document.getElementById("closeInfoModal").addEventListener("click", () => {
-      document.getElementById("infoModal").classList.remove("open");
-    });
-
-    document.getElementById("itemsGrid").addEventListener("click", async (e) => {
-      if (!applyAuthGuard()) return;
-      const btn = e.target.closest("[data-action]");
-      if (!btn) return;
-      const action = btn.dataset.action;
-      const id = btn.dataset.id;
-      const item = allItems.find((x) => x.id === id);
-      if (!item) return;
-
-      if (action === "fav") {
-        if (favorites.includes(id)) {
-          favorites = favorites.filter((x) => x !== id);
-        } else {
-          favorites.push(id);
-        }
-        saveLocalState();
-        renderItems();
-      } else if (action === "funcs") {
-        const funcs = Array.isArray(item.functions) && item.functions.length
-          ? item.functions.join("\n• ")
-          : "Список функций не указан.";
-        document.getElementById("infoModalTitle").textContent = `${item.name} — Functions`;
-        document.getElementById("infoModalBody").textContent = funcs.startsWith("• ") || funcs.startsWith("Список") ? funcs : "• " + funcs;
-        document.getElementById("infoModal").classList.add("open");
-      } else if (action === "more") {
-        document.getElementById("infoModalTitle").textContent = `${item.name} — More info`;
-        document.getElementById("infoModalBody").textContent = item.more_info || "Дополнительная информация отсутствует.";
-        document.getElementById("infoModal").classList.add("open");
-      } else if (action === "download") {
-        if (!library.includes(id)) {
-          library.push(id);
-          saveLocalState();
-        }
-        try {
-          const r = await fetch(`/api/items/${encodeURIComponent(id)}/download`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ tg_id: currentUser.id })
-          });
-          const d = await r.json();
-          if (d.ok && typeof d.downloads_count === "number") {
-            item.downloads_count = d.downloads_count;
-            renderItems();
+    (function () {
+      function checkAuthState() {
+        const rawUser =
+          localStorage.getItem("goatlist_user") ||
+          localStorage.getItem("goatfiles_user") ||
+          localStorage.getItem("user");
+        let authed = false;
+        if (rawUser) {
+          try {
+            const parsed = JSON.parse(rawUser);
+            authed = Boolean(parsed && (parsed.id || parsed.tg_id));
+          } catch (_) {
+            authed = false;
           }
-        } catch (_) {}
-        if (item.download_url) {
-          window.open(item.download_url, "_blank", "noopener,noreferrer");
+        }
+
+        const protectedArea = document.getElementById("catalogProtectedArea");
+        const noticeCard = document.getElementById("authRequiredNotice");
+        const gateScreen = document.getElementById("gateScreen");
+
+        if (authed) {
+          protectedArea?.classList.remove("catalog-locked");
+          noticeCard?.classList.add("hidden");
+        } else {
+          protectedArea?.classList.add("catalog-locked");
+          noticeCard?.classList.remove("hidden");
+          gateScreen?.classList.remove("hidden");
         }
       }
-    });
 
-    document.getElementById("platformChips").addEventListener("click", (e) => {
-      if (!applyAuthGuard()) return;
-      const chip = e.target.closest(".chip");
-      if (!chip) return;
-      currentTab = "catalog";
-      document.querySelectorAll("#platformChips .chip").forEach((c) => c.classList.remove("active"));
-      chip.classList.add("active");
-      currentPlatform = chip.dataset.platform;
-      loadItems();
-    });
+      document.getElementById("openGateFromCatalogBtn")?.addEventListener("click", () => {
+        document.getElementById("gateScreen")?.classList.remove("hidden");
+        document.getElementById("gateStartBtn")?.click();
+      });
 
-    document.getElementById("searchInput").addEventListener("input", () => {
-      if (!applyAuthGuard()) return;
-      loadItems();
-    });
-
-    document.getElementById("sortSelect").addEventListener("change", () => {
-      if (!applyAuthGuard()) return;
-      renderItems();
-    });
-
-    document.getElementById("navCatalog").addEventListener("click", () => {
-      if (!applyAuthGuard()) return;
-      currentTab = "catalog";
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-      document.getElementById("navCatalog").classList.add("active");
-      renderItems();
-    });
-
-    document.getElementById("navLibrary").addEventListener("click", () => {
-      if (!applyAuthGuard()) return;
-      currentTab = "library";
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-      document.getElementById("navLibrary").classList.add("active");
-      renderItems();
-    });
-
-    document.getElementById("navSettings").addEventListener("click", () => {
-      if (!applyAuthGuard()) return;
-      document.getElementById("infoModalTitle").textContent = "Профиль GoatList";
-      document.getElementById("infoModalBody").textContent =
-        `Имя: ${currentUser.name}\nUsername: ${currentUser.username || "-"}\nID: ${currentUser.id}\nСкачано: ${currentUser.downloads_count || 0}`;
-      document.getElementById("infoModal").classList.add("open");
-    });
-
-    pingPresence();
-    if (applyAuthGuard()) {
-      loadItems();
-    }
-    setInterval(pingPresence, 25000);
+      window.addEventListener("DOMContentLoaded", checkAuthState);
+      window.addEventListener("storage", checkAuthState);
+      setInterval(checkAuthState, 800);
+    })();
   </script>
+  <script src="script.js"></script>
 </body>
 </html>
