@@ -24,7 +24,7 @@ STORAGE_CHANNEL_ID = os.environ.get("STORAGE_CHANNEL_ID", CHANNEL_ID)
 ADMIN_DB_CHANNEL_ID = os.environ.get("ADMIN_DB_CHANNEL_ID", CHANNEL_ID)
 
 SITE_URL = os.environ.get("SITE_URL", "http://127.0.0.1:5000")
-CHANNEL_LINK = os.environ.get("CHANNEL_LINK", "https://t.me/goat1488_67")
+CHANNEL_LINK = os.environ.get("CHANNEL_LINK", "https://goatlistsite.onrender.com)
 ONLINE_TTL_SECONDS = 75
 
 PIN_DISABLE_NOTIFICATION = True
