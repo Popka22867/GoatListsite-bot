@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GoatList — Каталог файлов</title>
+  <title>GoatList</title>
   <style>
     :root {
       --bg: #07070b;
@@ -14,7 +14,6 @@
       --muted: #9e9bb8;
       --accent: #a855f7;
       --accent-2: #22d3ee;
-      --danger: #ef4444;
       --ok: #22c55e;
     }
 
@@ -91,6 +90,37 @@
       max-width: 1100px;
       margin: 0 auto;
       padding: 16px;
+    }
+
+    .locked-panel {
+      display: none;
+      max-width: 460px;
+      margin: 48px auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+      text-align: center;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .locked-panel.visible {
+      display: flex;
+    }
+
+    .locked-panel h2 {
+      font-size: 1.2rem;
+    }
+
+    .locked-panel p {
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.45;
+    }
+
+    .app-content.hidden {
+      display: none;
     }
 
     .controls {
@@ -179,7 +209,6 @@
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      position: relative;
     }
 
     .item-media img {
@@ -308,7 +337,7 @@
       position: fixed;
       inset: 0;
       z-index: 40;
-      background: rgba(0, 0, 0, 0.75);
+      background: rgba(0, 0, 0, 0.82);
       display: none;
       align-items: center;
       justify-content: center;
@@ -392,33 +421,41 @@
   </header>
 
   <main class="container">
-    <section class="controls">
-      <input
-        id="searchInput"
-        class="search-input"
-        type="search"
-        placeholder="Поиск в GoatList..."
-        autocomplete="off"
-      />
-      <div class="filters-row">
-        <div class="chips" id="platformChips">
-          <button class="chip active" data-platform="All">All</button>
-          <button class="chip" data-platform="Android">Android</button>
-          <button class="chip" data-platform="Windows">Windows</button>
-          <button class="chip" data-platform="iOS">iOS</button>
-          <button class="chip" data-platform="Saved">★ Saved</button>
-        </div>
-        <select id="sortSelect" class="sort-select">
-          <option value="new">Сначала новые</option>
-          <option value="downloads">По скачиваниям</option>
-          <option value="name">По названию</option>
-        </select>
-      </div>
+    <section class="locked-panel" id="lockedPanel">
+      <h2>Доступ закрыт без регистрации</h2>
+      <p>
+        Чтобы открыть каталог GoatList, перейдите в <strong>@registergoat_bot</strong>, нажмите «✅ Да» и введите код из 8 символов.
+      </p>
+      <button class="btn btn-primary" id="openAuthFromPanelBtn">Войти через @registergoat_bot</button>
     </section>
 
-    <section class="grid" id="itemsGrid">
-      <div class="empty-state">Загрузка каталога GoatList...</div>
-    </section>
+    <div class="app-content hidden" id="appContent">
+      <section class="controls">
+        <input
+          id="searchInput"
+          class="search-input"
+          type="search"
+          placeholder="Поиск в GoatList..."
+          autocomplete="off"
+        />
+        <div class="filters-row">
+          <div class="chips" id="platformChips">
+            <button class="chip active" data-platform="All">All</button>
+            <button class="chip" data-platform="Android">Android</button>
+            <button class="chip" data-platform="Windows">Windows</button>
+            <button class="chip" data-platform="iOS">iOS</button>
+            <button class="chip" data-platform="Saved">★ Saved</button>
+          </div>
+          <select id="sortSelect" class="sort-select">
+            <option value="new">Сначала новые</option>
+            <option value="downloads">По скачиваниям</option>
+            <option value="name">По названию</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="grid" id="itemsGrid"></section>
+    </div>
   </main>
 
   <nav class="bottom-nav">
@@ -427,12 +464,12 @@
     <button class="nav-btn" id="navSettings">Settings</button>
   </nav>
 
-  <!-- Модалка регистрации через @registergoat_bot -->
+  <!-- Модалка обязательной регистрации через @registergoat_bot -->
   <div class="modal-backdrop" id="authModal">
     <div class="modal">
       <h3>Вход в GoatList</h3>
       <p>
-        Откройте бота <strong>@registergoat_bot</strong> по кнопке ниже, подтвердите вход и введите полученный код из 8 символов.
+        Откройте бота <strong>@registergoat_bot</strong>, подтвердите вход и введите 8-символьный код. Без регистрации каталог недоступен.
       </p>
       <a
         id="tgAuthLink"
@@ -450,7 +487,6 @@
         placeholder="Код из 8 символов"
       />
       <div class="modal-actions">
-        <button class="btn-ghost" id="closeAuthModal">Закрыть</button>
         <button class="btn btn-secondary" id="verifyAuthBtn">Подтвердить код</button>
       </div>
     </div>
@@ -479,12 +515,38 @@
     const visitorId = localStorage.getItem("goatlist_vid") || ("v_" + Math.random().toString(36).slice(2, 10));
     localStorage.setItem("goatlist_vid", visitorId);
 
+    function isAuthorized() {
+      return Boolean(currentUser && currentUser.id);
+    }
+
     function saveLocalState() {
       localStorage.setItem("goatlist_favs", JSON.stringify(favorites));
       localStorage.setItem("goatlist_lib", JSON.stringify(library));
       if (currentUser) {
         localStorage.setItem("goatlist_user", JSON.stringify(currentUser));
+      } else {
+        localStorage.removeItem("goatlist_user");
       }
+    }
+
+    function applyAuthGuard() {
+      const lockedPanel = document.getElementById("lockedPanel");
+      const appContent = document.getElementById("appContent");
+      const itemsGrid = document.getElementById("itemsGrid");
+
+      if (!isAuthorized()) {
+        allItems = [];
+        itemsGrid.innerHTML = "";
+        appContent.classList.add("hidden");
+        lockedPanel.classList.add("visible");
+        openAuthModal();
+        return false;
+      }
+
+      lockedPanel.classList.remove("visible");
+      appContent.classList.remove("hidden");
+      document.getElementById("authModal").classList.remove("open");
+      return true;
     }
 
     async function pingPresence() {
@@ -494,7 +556,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             visitor_id: visitorId,
-            tg_id: currentUser ? currentUser.id : null
+            tg_id: isAuthorized() ? currentUser.id : null
           })
         });
         const data = await res.json();
@@ -505,6 +567,10 @@
     }
 
     async function loadItems() {
+      if (!isAuthorized()) {
+        applyAuthGuard();
+        return;
+      }
       const q = document.getElementById("searchInput").value.trim();
       const params = new URLSearchParams();
       if (q) params.set("q", q);
@@ -518,7 +584,7 @@
           allItems = data.items;
           renderItems();
         }
-      } catch (err) {
+      } catch (_) {
         document.getElementById("itemsGrid").innerHTML =
           '<div class="empty-state">Не удалось загрузить каталог GoatList.</div>';
       }
@@ -550,6 +616,11 @@
     }
 
     function renderItems() {
+      if (!isAuthorized()) {
+        document.getElementById("itemsGrid").innerHTML = "";
+        return;
+      }
+
       const grid = document.getElementById("itemsGrid");
       const list = getFilteredSortedItems();
 
@@ -608,8 +679,8 @@
       document.getElementById("authModal").classList.add("open");
     }
 
-    document.getElementById("closeAuthModal").addEventListener("click", () => {
-      document.getElementById("authModal").classList.remove("open");
+    document.getElementById("openAuthFromPanelBtn").addEventListener("click", () => {
+      openAuthModal();
     });
 
     document.getElementById("verifyAuthBtn").addEventListener("click", async () => {
@@ -627,8 +698,8 @@
       if (data.ok && data.user) {
         currentUser = data.user;
         saveLocalState();
-        document.getElementById("authModal").classList.remove("open");
-        alert(`Вход в GoatList выполнен: ${currentUser.name}`);
+        applyAuthGuard();
+        loadItems();
       } else {
         alert(data.error || "Ошибка проверки кода");
       }
@@ -639,6 +710,7 @@
     });
 
     document.getElementById("itemsGrid").addEventListener("click", async (e) => {
+      if (!applyAuthGuard()) return;
       const btn = e.target.closest("[data-action]");
       if (!btn) return;
       const action = btn.dataset.action;
@@ -674,7 +746,7 @@
           const r = await fetch(`/api/items/${encodeURIComponent(id)}/download`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ tg_id: currentUser ? currentUser.id : null })
+            body: JSON.stringify({ tg_id: currentUser.id })
           });
           const d = await r.json();
           if (d.ok && typeof d.downloads_count === "number") {
@@ -689,6 +761,7 @@
     });
 
     document.getElementById("platformChips").addEventListener("click", (e) => {
+      if (!applyAuthGuard()) return;
       const chip = e.target.closest(".chip");
       if (!chip) return;
       currentTab = "catalog";
@@ -699,14 +772,17 @@
     });
 
     document.getElementById("searchInput").addEventListener("input", () => {
+      if (!applyAuthGuard()) return;
       loadItems();
     });
 
     document.getElementById("sortSelect").addEventListener("change", () => {
+      if (!applyAuthGuard()) return;
       renderItems();
     });
 
     document.getElementById("navCatalog").addEventListener("click", () => {
+      if (!applyAuthGuard()) return;
       currentTab = "catalog";
       document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
       document.getElementById("navCatalog").classList.add("active");
@@ -714,6 +790,7 @@
     });
 
     document.getElementById("navLibrary").addEventListener("click", () => {
+      if (!applyAuthGuard()) return;
       currentTab = "library";
       document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
       document.getElementById("navLibrary").classList.add("active");
@@ -721,18 +798,17 @@
     });
 
     document.getElementById("navSettings").addEventListener("click", () => {
-      if (currentUser) {
-        document.getElementById("infoModalTitle").textContent = "Профиль GoatList";
-        document.getElementById("infoModalBody").textContent =
-          `Имя: ${currentUser.name}\nUsername: ${currentUser.username || "-"}\nID: ${currentUser.id}\nСкачано: ${currentUser.downloads_count || 0}`;
-        document.getElementById("infoModal").classList.add("open");
-      } else {
-        openAuthModal();
-      }
+      if (!applyAuthGuard()) return;
+      document.getElementById("infoModalTitle").textContent = "Профиль GoatList";
+      document.getElementById("infoModalBody").textContent =
+        `Имя: ${currentUser.name}\nUsername: ${currentUser.username || "-"}\nID: ${currentUser.id}\nСкачано: ${currentUser.downloads_count || 0}`;
+      document.getElementById("infoModal").classList.add("open");
     });
 
     pingPresence();
-    loadItems();
+    if (applyAuthGuard()) {
+      loadItems();
+    }
     setInterval(pingPresence, 25000);
   </script>
 </body>
