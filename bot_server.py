@@ -15,7 +15,7 @@ from flask_cors import CORS
 # ⚙️ КОНФИГУРАЦИЯ, ТОКЕНЫ И ССЫЛКИ (В САМОМ ВЕРХУ)
 # ========================================================================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAHAGLAt08cVN7d1V3iLWZlhra_B1QH9x2E")
-REGISTER_BOT_USERNAME = os.environ.get("REGISTER_BOT_USERNAME", "goatfiles_bot")
+REGISTER_BOT_USERNAME = os.environ.get("REGISTER_BOT_USERNAME", "registergoat_bot")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "6795794125"))
 
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "@sojfhowornbcj7282")
@@ -32,7 +32,7 @@ ERROR_RETRY_DELAY = 3
 
 PIN_DISABLE_NOTIFICATION = True
 PIN_CAPTION_TEMPLATE = (
-    "📦 <b>GoatFiles Admin DB</b>\n"
+    "📦 <b>GoatList Admin DB</b>\n"
     "Обновлено: <code>{updated_at}</code>\n"
     "Пользователей: <b>{users_count}</b> | Постов: <b>{posts_count}</b> | Онлайн: <b>{online_now}</b>"
 )
@@ -135,6 +135,25 @@ def build_channel_post_link(channel_id: str | int, message_id: int | None) -> st
     return f"message_id:{message_id}"
 
 
+def build_register_bot_url(code: str = "") -> str:
+    bot_user = (REGISTER_BOT_USERNAME or "registergoat_bot").strip().lstrip("@")
+    if code:
+        return f"https://t.me/{bot_user}?start={code}"
+    return f"https://t.me/{bot_user}"
+
+
+def build_site_url(code: str = "") -> str:
+    base = (SITE_URL or "").strip()
+    if not base:
+        return ""
+    if not base.startswith("http://") and not base.startswith("https://"):
+        base = f"https://{base}"
+    if code:
+        sep = "&" if "?" in base else "?"
+        return f"{base}{sep}auth_code={code}"
+    return base
+
+
 def get_client_ip(req) -> str:
     forwarded = req.headers.get("X-Forwarded-For", "")
     if forwarded:
@@ -226,7 +245,7 @@ def prune_and_get_online(db: dict) -> tuple[int, int, str]:
 
 def write_users_txt(data: dict) -> None:
     lines = [
-        "=== GOATFILES DATABASE USERS ===",
+        "=== GOATLIST DATABASE USERS ===",
         f"Updated: {now_str()}",
         "",
     ]
@@ -278,7 +297,7 @@ def write_database_app_txt(data: dict) -> None:
 
     lines = [
         "==========================================",
-        "           GOATFILES DATABASE APP         ",
+        "            GOATLIST DATABASE APP         ",
         f"Updated: {now_str()}",
         "==========================================",
         "",
@@ -865,7 +884,7 @@ def serve_index():
     index_path = os.path.join(BASE_DIR, "index.html")
     if os.path.isfile(index_path):
         return send_from_directory(BASE_DIR, "index.html")
-    return "GoatFiles server is live (index.html not found).", 200
+    return "GoatList server is live (index.html not found).", 200
 
 
 @app.route("/health")
@@ -958,9 +977,10 @@ def api_auth_start():
     return jsonify({
         "ok": True,
         "code": code,
+        "bot_username": REGISTER_BOT_USERNAME,
         "ip": client_ip,
         "known_users_on_ip": len(known_ids_by_ip),
-        "url": f"https://t.me/{REGISTER_BOT_USERNAME}?start={code}",
+        "url": build_register_bot_url(code),
     })
 
 
@@ -1291,7 +1311,7 @@ def format_admin_stats(db: dict) -> list[str]:
 
     max_at_part = f" (<code>{max_at}</code>)" if max_at else ""
     header = (
-        "📊 <b>Подробная статистика GoatFiles</b>\n"
+        "📊 <b>Подробная статистика GoatList</b>\n"
         f"• Текущий онлайн: <b>{cur_online}</b>\n"
         f"• Максимальный онлайн: <b>{max_online}</b>{max_at_part}\n"
         f"• Всего пользователей: <b>{len(users)}</b>\n"
@@ -1395,15 +1415,19 @@ def on_message(msg: dict):
             already_registered = str(uid) in db.get("users", {})
             reg_time = db["users"][str(uid)].get("reg_time", "—") if already_registered else ""
 
+        site_url = build_site_url()
+        site_btn = [[{"text": "🌐 Открыть сайт GoatList", "url": site_url}]] if site_url else []
+
         if already_registered and not sess:
-            site_line = f"\nПерейти на сайт: {SITE_URL}" if SITE_URL else "\nПерейдите на сайт."
             tg_api("sendMessage", {
                 "chat_id": chat_id,
                 "text": (
-                    "Вы уже были зарегистрированы, перейдите на сайт."
-                    f"\nДата регистрации: <code>{reg_time}</code>{site_line}"
+                    "Вы уже зарегистрированы в <b>GoatList</b>.\n"
+                    f"Дата регистрации: <code>{reg_time}</code>\n"
+                    "Нажмите кнопку ниже, чтобы перейти на сайт."
                 ),
                 "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": site_btn} if site_btn else None,
             })
             return
 
@@ -1415,27 +1439,27 @@ def on_message(msg: dict):
             )
             tg_api("sendMessage", {
                 "chat_id": chat_id,
-                "text": f"{prefix}Подтверждаете регистрацию / вход в <b>GoatFiles</b>?",
+                "text": f"{prefix}Подтверждаете вход / регистрацию в <b>GoatList</b>?",
                 "parse_mode": "HTML",
                 "reply_markup": {
                     "inline_keyboard": [
                         [
-                            {"text": "Да", "callback_data": f"confirm:{code}"},
-                            {"text": "Нет", "callback_data": f"cancel:{code}"},
+                            {"text": "✅ Да", "callback_data": f"confirm:{code}"},
+                            {"text": "❌ Нет", "callback_data": f"cancel:{code}"},
                         ]
                     ]
                 },
             })
         else:
-            site_line = f"\nСайт: {SITE_URL}" if SITE_URL else ""
             tg_api("sendMessage", {
                 "chat_id": chat_id,
                 "text": (
-                    "<b>GoatFiles</b>\n"
-                    "Бот активен! Для входа перейдите на сайт и откройте ссылку регистрации."
-                    f"{site_line}"
+                    "<b>GoatList</b>\n"
+                    f"Бот <code>@{REGISTER_BOT_USERNAME}</code> активен.\n"
+                    "Для входа нажмите кнопку на сайте, чтобы открыть ссылку регистрации."
                 ),
                 "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": site_btn} if site_btn else None,
             })
 
 
@@ -1443,7 +1467,9 @@ def on_callback(cb: dict):
     cb_id = cb.get("id")
     data = (cb.get("data") or "").strip()
     from_user = cb.get("from") or {}
-    chat_id = ((cb.get("message") or {}).get("chat") or {}).get("id")
+    msg_obj = cb.get("message") or {}
+    chat_id = (msg_obj.get("chat") or {}).get("id")
+    message_id = msg_obj.get("message_id")
 
     if not chat_id or ":" not in data:
         return
@@ -1452,7 +1478,13 @@ def on_callback(cb: dict):
 
     if action == "cancel":
         tg_api("answerCallbackQuery", {"callback_query_id": cb_id, "text": "Отменено"})
-        tg_api("sendMessage", {"chat_id": chat_id, "text": "Регистрация отменена."})
+        if message_id:
+            tg_api("editMessageReplyMarkup", {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reply_markup": {"inline_keyboard": []},
+            })
+        tg_api("sendMessage", {"chat_id": chat_id, "text": "❌ Регистрация отменена."})
         return
 
     if action == "confirm":
@@ -1504,15 +1536,26 @@ def on_callback(cb: dict):
             sess["user"] = user_snap
             save_db(db, push_pin=True, write_derived=True)
 
+        if message_id:
+            tg_api("editMessageReplyMarkup", {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reply_markup": {"inline_keyboard": []},
+            })
+
+        site_url = build_site_url()
+        reply_markup = {"inline_keyboard": [[{"text": "🌐 Вернуться на сайт GoatList", "url": site_url}]]} if site_url else None
+
         tg_api("answerCallbackQuery", {"callback_query_id": cb_id, "text": "Подтверждено"})
         tg_api("sendMessage", {
             "chat_id": chat_id,
             "text": (
-                "Регистрация подтверждена.\n"
+                "✅ Регистрация в <b>GoatList</b> подтверждена.\n"
                 "Вернитесь на сайт и введите код из 8 символов:\n\n"
                 f"<code>{captcha}</code>"
             ),
             "parse_mode": "HTML",
+            "reply_markup": reply_markup,
         })
 
 
@@ -1563,5 +1606,5 @@ ensure_bot_polling_started()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    print(f"GoatFiles server running on {SITE_URL} (port {port}) | DB TXT: {DATABASE_TXT_FILE}", flush=True)
+    print(f"GoatList server running on {SITE_URL} (port {port}) | DB TXT: {DATABASE_TXT_FILE}", flush=True)
     app.run(host="0.0.0.0", port=port, debug=False)
