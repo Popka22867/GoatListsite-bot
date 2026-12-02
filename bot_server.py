@@ -18,7 +18,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAHAGLAt08cVN7d1V3iLWZlhra_B
 REGISTER_BOT_USERNAME = os.environ.get("REGISTER_BOT_USERNAME", "registergoat_bot")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "6795794125"))
 
-# Админский канал для постов и всех файлов базы (database_app.txt, database_users.txt, goatfiles.db, data.json)
+# Канал для постов и всех файлов базы (database_app.txt, database_users.txt, goatfiles.db, data.json)
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "@sojfhowornbcj7282")
 STORAGE_CHANNEL_ID = os.environ.get("STORAGE_CHANNEL_ID", CHANNEL_ID)
 ADMIN_DB_CHANNEL_ID = os.environ.get("ADMIN_DB_CHANNEL_ID", CHANNEL_ID)
@@ -45,6 +45,7 @@ UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
+TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 app = Flask(__name__)
 CORS(app)
 
@@ -141,6 +142,19 @@ def default_data() -> dict:
         },
         "items": [],
     }
+
+
+def normalize_db_dict(raw: dict) -> dict:
+    data = dict(raw) if isinstance(raw, dict) else {}
+    data.setdefault("sessions", {})
+    data.setdefault("users", {})
+    data.setdefault("ip_index", {})
+    data.setdefault("active_visitors", {})
+    data.setdefault("online_stats", {"max_online": 0, "max_online_at": ""})
+    if "items" not in data and isinstance(data.get("posts"), list):
+        data["items"] = data["posts"]
+    data.setdefault("items", [])
+    return data
 
 
 def prune_and_get_online(db: dict) -> tuple[int, int, str]:
@@ -297,16 +311,10 @@ def load_db() -> dict:
         return data
     try:
         with open(JSON_DB_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
+            raw = json.load(f)
+        if not isinstance(raw, dict):
             raise ValueError("Invalid JSON root")
-        data.setdefault("sessions", {})
-        data.setdefault("users", {})
-        data.setdefault("ip_index", {})
-        data.setdefault("active_visitors", {})
-        data.setdefault("online_stats", {"max_online": 0, "max_online_at": ""})
-        data.setdefault("items", [])
-        return data
+        return normalize_db_dict(raw)
     except Exception:
         data = default_data()
         save_db(data, push_pin=False)
@@ -314,20 +322,21 @@ def load_db() -> dict:
 
 
 def save_db(data: dict, push_pin: bool = True, force_pin: bool = False) -> None:
+    normalized = normalize_db_dict(data)
     tmp_path = JSON_DB_FILE + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump(normalized, f, ensure_ascii=False, indent=2)
     os.replace(tmp_path, JSON_DB_FILE)
     try:
-        write_goatfiles_db_file(data)
-        write_users_txt(data)
-        write_database_app_txt(data)
+        write_goatfiles_db_file(normalized)
+        write_users_txt(normalized)
+        write_database_app_txt(normalized)
     except Exception:
         pass
 
     if push_pin:
         try:
-            sync_and_pin_database_txt(data, force=force_pin)
+            sync_and_pin_database_txt(normalized, force=force_pin)
         except Exception:
             pass
 
@@ -338,6 +347,89 @@ def tg_api(method: str, payload: dict | None = None) -> dict:
         return r.json()
     except Exception as e:
         return {"ok": False, "description": str(e)}
+
+
+def download_tg_file_bytes(file_id: str) -> bytes | None:
+    info = tg_api("getFile", {"file_id": file_id})
+    if not info.get("ok"):
+        return None
+    file_path = ((info.get("result") or {}).get("file_path") or "").strip()
+    if not file_path:
+        return None
+    try:
+        r = requests.get(f"{TG_FILE_API}/{file_path}", timeout=25)
+        if r.status_code == 200:
+            return r.content
+    except Exception:
+        pass
+    return None
+
+
+def restore_db_from_channel_if_needed() -> None:
+    target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
+    if not target_chat or not ADMIN_ID:
+        return
+
+    chat_info = tg_api("getChat", {"chat_id": target_chat})
+    if not chat_info.get("ok"):
+        return
+    pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
+    pinned_id = pinned.get("message_id")
+    if not pinned_id:
+        return
+
+    found_docs: dict[str, str] = {}
+    for msg_id in range(int(pinned_id), max(1, int(pinned_id) - 10), -1):
+        fwd = tg_api("forwardMessage", {
+            "chat_id": ADMIN_ID,
+            "from_chat_id": target_chat,
+            "message_id": msg_id,
+        })
+        if not fwd.get("ok"):
+            continue
+        msg_obj = fwd.get("result") or {}
+        copied_id = msg_obj.get("message_id")
+        doc = msg_obj.get("document") or {}
+        fname = (doc.get("file_name") or "").strip()
+        fid = (doc.get("file_id") or "").strip()
+        if copied_id:
+            tg_api("deleteMessage", {"chat_id": ADMIN_ID, "message_id": copied_id})
+        if fname in {"data.json", "goatfiles.db", "database_users.txt", "database_app.txt"} and fid and fname not in found_docs:
+            found_docs[fname] = fid
+        if len(found_docs) >= 4:
+            break
+
+    if "data.json" in found_docs:
+        raw_json = download_tg_file_bytes(found_docs["data.json"])
+        if raw_json:
+            try:
+                parsed = json.loads(raw_json.decode("utf-8"))
+                if isinstance(parsed, dict) and (parsed.get("users") or parsed.get("items") or parsed.get("sessions")):
+                    save_db(normalize_db_dict(parsed), push_pin=False)
+                    print("[DB] Restored data.json from channel", flush=True)
+                    return
+            except Exception:
+                pass
+
+    if "goatfiles.db" in found_docs:
+        raw_db = download_tg_file_bytes(found_docs["goatfiles.db"])
+        if raw_db:
+            try:
+                parsed_db = json.loads(raw_db.decode("utf-8"))
+                if isinstance(parsed_db, dict):
+                    merged = normalize_db_dict({
+                        "sessions": {},
+                        "users": parsed_db.get("users") or {},
+                        "ip_index": parsed_db.get("ip_index") or {},
+                        "active_visitors": {},
+                        "online_stats": parsed_db.get("online_stats") or {"max_online": 0, "max_online_at": ""},
+                        "items": parsed_db.get("posts") or parsed_db.get("items") or [],
+                    })
+                    if merged["users"] or merged["items"]:
+                        save_db(merged, push_pin=False)
+                        print("[DB] Restored from goatfiles.db in channel", flush=True)
+            except Exception:
+                pass
 
 
 def send_single_doc_to_channel(chat_id: str | int, filepath: str, download_name: str, caption: str = "") -> int | None:
@@ -1191,6 +1283,7 @@ def ensure_bot_polling_started() -> None:
         if _BOT_POLLING_STARTED:
             return
         with db_lock:
+            restore_db_from_channel_if_needed()
             init_db = load_db()
             write_database_app_txt(init_db)
             write_users_txt(init_db)
