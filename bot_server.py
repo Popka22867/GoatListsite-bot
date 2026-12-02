@@ -44,8 +44,10 @@ GOATFILES_DB_FILE = os.path.join(BASE_DIR, "goatfiles.db")
 USERS_TXT_FILE = os.path.join(BASE_DIR, "database_users.txt")
 DATABASE_TXT_FILE = os.path.join(BASE_DIR, "database_app.txt")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+CHANNEL_MEDIA_CACHE_DIR = os.path.join(BASE_DIR, "tg_media_cache")
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(CHANNEL_MEDIA_CACHE_DIR, exist_ok=True)
 
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
@@ -55,6 +57,7 @@ CORS(app)
 
 db_lock = threading.Lock()
 pin_push_lock = threading.Lock()
+media_fetch_lock = threading.Lock()
 last_pin_push_ts = 0.0
 
 _BOT_POLLING_STARTED = False
@@ -382,6 +385,156 @@ def download_tg_file_bytes(file_id: str) -> bytes | None:
     return None
 
 
+# ================= ИКОНКИ / МЕДИА ИЗ TELEGRAM =================
+
+def extract_tg_icon_file_id(msg_obj: dict) -> tuple[str, str]:
+    if not isinstance(msg_obj, dict):
+        return "", "image/jpeg"
+
+    photos = msg_obj.get("photo")
+    if isinstance(photos, list) and photos:
+        best = photos[-1]
+        fid = (best.get("file_id") or "").strip()
+        if fid:
+            return fid, "image/jpeg"
+
+    anim = msg_obj.get("animation") or {}
+    if anim.get("file_id"):
+        return str(anim["file_id"]).strip(), (anim.get("mime_type") or "image/gif")
+
+    sticker = msg_obj.get("sticker") or {}
+    if sticker.get("file_id"):
+        if sticker.get("is_animated") or sticker.get("is_video"):
+            thumb = sticker.get("thumbnail") or {}
+            if thumb.get("file_id"):
+                return str(thumb["file_id"]).strip(), "image/webp"
+        return str(sticker["file_id"]).strip(), "image/webp"
+
+    doc = msg_obj.get("document") or {}
+    mime = (doc.get("mime_type") or "").lower()
+    if doc.get("file_id") and mime.startswith("image/"):
+        return str(doc["file_id"]).strip(), mime
+
+    thumb = doc.get("thumbnail") or {}
+    if thumb.get("file_id"):
+        return str(thumb["file_id"]).strip(), "image/jpeg"
+
+    video = msg_obj.get("video") or {}
+    v_thumb = video.get("thumbnail") or {}
+    if v_thumb.get("file_id"):
+        return str(v_thumb["file_id"]).strip(), "image/jpeg"
+
+    return "", "image/jpeg"
+
+
+def mime_to_ext(mime_type: str) -> str:
+    m = (mime_type or "").lower()
+    if "png" in m:
+        return "png"
+    if "webp" in m:
+        return "webp"
+    if "gif" in m:
+        return "gif"
+    if "mp4" in m:
+        return "mp4"
+    return "jpg"
+
+
+def find_cached_icon(msg_id: int) -> tuple[str, str] | None:
+    prefix = f"msg_{msg_id}."
+    for fname in os.listdir(CHANNEL_MEDIA_CACHE_DIR):
+        if fname.startswith(prefix):
+            ext = fname.rsplit(".", 1)[-1].lower()
+            mime = "image/jpeg"
+            if ext == "png":
+                mime = "image/png"
+            elif ext == "webp":
+                mime = "image/webp"
+            elif ext == "gif":
+                mime = "image/gif"
+            elif ext == "mp4":
+                mime = "video/mp4"
+            return fname, mime
+    return None
+
+
+def fetch_and_save_icon_from_channel(msg_id: int) -> tuple[str, str] | None:
+    cached = find_cached_icon(msg_id)
+    if cached:
+        return cached
+
+    with media_fetch_lock:
+        cached = find_cached_icon(msg_id)
+        if cached:
+            return cached
+
+        channels_to_try = []
+        for ch in (CHANNEL_ID, STORAGE_CHANNEL_ID):
+            if ch and ch not in channels_to_try:
+                channels_to_try.append(ch)
+
+        if not channels_to_try or not ADMIN_ID:
+            return None
+
+        for target_chat in channels_to_try:
+            fwd = tg_api("forwardMessage", {
+                "chat_id": ADMIN_ID,
+                "from_chat_id": target_chat,
+                "message_id": int(msg_id),
+            })
+            if not fwd.get("ok"):
+                continue
+
+            msg_obj = fwd.get("result") or {}
+            copied_id = msg_obj.get("message_id")
+            if copied_id:
+                tg_api("deleteMessage", {"chat_id": ADMIN_ID, "message_id": copied_id})
+
+            file_id, mime_type = extract_tg_icon_file_id(msg_obj)
+            if not file_id:
+                continue
+
+            raw_bytes = download_tg_file_bytes(file_id)
+            if not raw_bytes:
+                continue
+
+            ext = mime_to_ext(mime_type)
+            cache_name = f"msg_{msg_id}.{ext}"
+            cache_path = os.path.join(CHANNEL_MEDIA_CACHE_DIR, cache_name)
+            with open(cache_path, "wb") as f:
+                f.write(raw_bytes)
+
+            upload_path = os.path.join(UPLOADS_DIR, cache_name)
+            try:
+                with open(upload_path, "wb") as uf:
+                    uf.write(raw_bytes)
+            except Exception:
+                pass
+
+            return cache_name, mime_type
+
+    return None
+
+
+def resolve_item_icon_url(item: dict) -> str:
+    media_url = (item.get("media_url") or "").strip()
+    mids = get_item_msg_ids(item)
+
+    if "/uploads/" in media_url:
+        fname = os.path.basename(media_url.split("/uploads/", 1)[1].split("?", 1)[0])
+        if fname and os.path.isfile(os.path.join(UPLOADS_DIR, fname)):
+            return media_url
+        if mids:
+            return f"/api/channel-media/{mids[0]}"
+
+    if not media_url and mids:
+        return f"/api/channel-media/{mids[0]}"
+
+    return media_url
+
+
+# ================= ВОССТАНОВЛЕНИЕ И СИНХРОНИЗАЦИЯ БАЗЫ =================
+
 def restore_db_from_channel_if_needed() -> bool:
     target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
     if not target_chat or not ADMIN_ID:
@@ -689,6 +842,15 @@ def serve_health():
     return jsonify({"ok": True, "status": "live"}), 200
 
 
+@app.route("/api/channel-media/<int:msg_id>")
+def serve_channel_media(msg_id: int):
+    result = fetch_and_save_icon_from_channel(msg_id)
+    if not result:
+        return jsonify({"ok": False, "error": "Icon not found in channel"}), 404
+    cache_name, mime_type = result
+    return send_from_directory(CHANNEL_MEDIA_CACHE_DIR, cache_name, mimetype=mime_type)
+
+
 @app.route("/<path:filename>")
 def serve_root_file(filename: str):
     target = os.path.join(BASE_DIR, filename)
@@ -699,7 +861,19 @@ def serve_root_file(filename: str):
 
 @app.route("/uploads/<path:filename>")
 def serve_upload(filename: str):
-    return send_from_directory(UPLOADS_DIR, filename)
+    upload_path = os.path.join(UPLOADS_DIR, filename)
+    if os.path.isfile(upload_path):
+        return send_from_directory(UPLOADS_DIR, filename)
+
+    match = re.match(r"^msg_(\d+)\.[a-zA-Z0-9]+$", filename)
+    if match:
+        msg_id = int(match.group(1))
+        result = fetch_and_save_icon_from_channel(msg_id)
+        if result:
+            cache_name, mime_type = result
+            return send_from_directory(CHANNEL_MEDIA_CACHE_DIR, cache_name, mimetype=mime_type)
+
+    return jsonify({"ok": False, "error": "Not found"}), 404
 
 
 # ================= API =================
@@ -844,6 +1018,7 @@ def api_get_items():
                 continue
 
         clean = {k: v for k, v in it.items() if k != "search_tags"}
+        clean["media_url"] = resolve_item_icon_url(clean)
         out.append(clean)
 
     return jsonify({"ok": True, "items": out})
@@ -911,6 +1086,11 @@ def api_add_item():
             new_item["msg_ids"] = [int(msg_id)]
             new_item["channel_message_id"] = int(msg_id)
             new_item["channel_post_link"] = post_link
+            cached = fetch_and_save_icon_from_channel(int(msg_id))
+            if cached:
+                cache_name, _ = cached
+                base = SITE_URL.rstrip("/") if SITE_URL.startswith("http") else request.host_url.rstrip("/")
+                new_item["media_url"] = f"{base}/uploads/{cache_name}"
 
     with db_lock:
         db = load_db()
@@ -1006,6 +1186,7 @@ def fetch_channel_message_text(chat_id: str | int, message_id: int) -> str:
 
 def handle_update_db_command(chat_id: int | str) -> int:
     updated_count = 0
+    icons_synced = 0
     with db_lock:
         db = load_db()
         items = db.get("items", [])
@@ -1023,12 +1204,21 @@ def handle_update_db_command(chat_id: int | str) -> int:
                 it["desc"] = cleaned
                 updated_count += 1
 
+            cached = fetch_and_save_icon_from_channel(mids[0])
+            if cached:
+                cache_name, _ = cached
+                it["media_url"] = f"{SITE_URL.rstrip('/')}/uploads/{cache_name}"
+                icons_synced += 1
+
         if has_meaningful_data(db):
             save_db(db, push_pin=True, force_pin=True, write_derived=True)
 
     tg_api("sendMessage", {
         "chat_id": chat_id,
-        "text": f"✅ База обновлена и отправлена в канал! Подтянуто описаний: <b>{updated_count}</b>",
+        "text": (
+            "✅ База и иконки обновлены!\n"
+            f"Подтянуто описаний: <b>{updated_count}</b> | Иконок из канала: <b>{icons_synced}</b>"
+        ),
         "parse_mode": "HTML",
     })
     return updated_count
