@@ -3,7 +3,7 @@ const API = window.location.origin && window.location.origin.startsWith("http")
   : "https://goatlistsite.onrender.com";
 const ADMIN_ID = 6795794125;
 const STORAGE_KEY = "goatfiles_session_user";
-const PREFS_KEY = "goatfiles_ui_prefs_v3";
+const PREFS_KEY = "goatfiles_ui_prefs_v4";
 const FAVS_KEY = "goatfiles_favs_v1";
 const VISITOR_KEY = "goatfiles_visitor_id_v1";
 
@@ -26,7 +26,6 @@ const I18N = {
     dockLibrary: "Library",
     dockSettings: "Settings",
     settingsHeading: "Settings",
-    dbTitle: "База данных",
     langSection: "Язык / Language",
     langLabel: "Выберите язык (RU / UK / EN / JA)",
     animSection: "Анимации и звёздочки",
@@ -49,8 +48,8 @@ const I18N = {
     resetDone: "Стиль сброшен",
     notFound: "Софт не найден",
     guestMeta: "Не зарегистрирован",
-    onlinePrefix: "Онлайн",
-    maxPrefix: "Макс",
+    onlinePrefix: "Online",
+    maxPrefix: "Max",
     fallbackNotice: (orig) => `Язык "${orig}" не поддерживается — автоматически выбран English (EN).`,
   },
   uk: {
@@ -63,7 +62,6 @@ const I18N = {
     dockLibrary: "Library",
     dockSettings: "Settings",
     settingsHeading: "Settings",
-    dbTitle: "База даних",
     langSection: "Мова / Language",
     langLabel: "Оберіть мову (RU / UK / EN / JA)",
     animSection: "Анімації та зірочки",
@@ -86,8 +84,8 @@ const I18N = {
     resetDone: "Стиль скинуто",
     notFound: "Софт не знайдено",
     guestMeta: "Не зареєстровано",
-    onlinePrefix: "Онлайн",
-    maxPrefix: "Макс",
+    onlinePrefix: "Online",
+    maxPrefix: "Max",
     fallbackNotice: (orig) => `Мову "${orig}" не підтримано — автоматично обрано English (EN).`,
   },
   en: {
@@ -100,7 +98,6 @@ const I18N = {
     dockLibrary: "Library",
     dockSettings: "Settings",
     settingsHeading: "Settings",
-    dbTitle: "Database",
     langSection: "Language",
     langLabel: "Choose language (RU / UK / EN / JA)",
     animSection: "Animations & Stars",
@@ -124,7 +121,7 @@ const I18N = {
     notFound: "No software found",
     guestMeta: "Not registered",
     onlinePrefix: "Online",
-    maxPrefix: "Peak",
+    maxPrefix: "Max",
     fallbackNotice: (orig) => `Language "${orig}" is unsupported — fell back to English (EN).`,
   },
   ja: {
@@ -137,7 +134,6 @@ const I18N = {
     dockLibrary: "Library",
     dockSettings: "Settings",
     settingsHeading: "Settings",
-    dbTitle: "データベース",
     langSection: "言語 / Language",
     langLabel: "言語を選択 (RU / UK / EN / JA)",
     animSection: "アニメーションと星エフェクト",
@@ -160,8 +156,8 @@ const I18N = {
     resetDone: "スタイルをリセットしました",
     notFound: "ソフトが見つかりません",
     guestMeta: "未登録",
-    onlinePrefix: "オンライン",
-    maxPrefix: "最大",
+    onlinePrefix: "Online",
+    maxPrefix: "Max",
     fallbackNotice: (orig) => `言語「${orig}」は未対応のため、English (EN) に切り替えました。`,
   },
 };
@@ -176,6 +172,7 @@ let lastFallbackMsg = "";
 
 let gateSessionCode = "";
 let settingsSessionCode = "";
+let memorySessionUser = null;
 
 const defaultPrefs = {
   lang: "ru",
@@ -225,7 +222,7 @@ window.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => {
       splash.classList.add("leave");
       setTimeout(() => splash.remove(), 350);
-    }, 550);
+    }, 500);
   }
 
   const initialPrefs = loadPrefs();
@@ -239,6 +236,7 @@ window.addEventListener("DOMContentLoaded", () => {
   initDialog();
   refreshAuthUI();
   startOnlineHeartbeat();
+  startMinerStatusSync();
 });
 
 function initStarfield() {
@@ -321,12 +319,16 @@ function initStarfield() {
 }
 
 function getVisitorId() {
-  let vid = localStorage.getItem(VISITOR_KEY);
-  if (!vid) {
-    vid = `v_${Math.random().toString(36).slice(2, 12)}`;
-    localStorage.setItem(VISITOR_KEY, vid);
+  try {
+    let vid = localStorage.getItem(VISITOR_KEY);
+    if (!vid) {
+      vid = `v_${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(VISITOR_KEY, vid);
+    }
+    return vid;
+  } catch {
+    return `v_${Math.random().toString(36).slice(2, 12)}`;
   }
-  return vid;
 }
 
 async function pingPresence() {
@@ -360,6 +362,40 @@ function startOnlineHeartbeat() {
   setInterval(pingPresence, 20000);
 }
 
+function updateMinerBadge(enabled) {
+  const badge = document.getElementById("minerStatusBadge");
+  const user = readUser();
+  if (!badge) return;
+  if (!user || !user.id) {
+    badge.classList.add("hidden");
+    return;
+  }
+  badge.classList.remove("hidden");
+  badge.classList.toggle("on", Boolean(enabled));
+  badge.classList.toggle("off", !enabled);
+  badge.textContent = enabled ? "ON" : "OFF";
+}
+
+async function syncMinerStatus() {
+  const user = readUser();
+  if (!user || !user.id) {
+    updateMinerBadge(false);
+    return;
+  }
+  try {
+    const res = await fetch(`${API}/api/miner/status?tg_id=${encodeURIComponent(user.id)}`);
+    const data = await parseJsonSafe(res);
+    if (res.ok && data.ok) {
+      updateMinerBadge(Boolean(data.miner_enabled));
+    }
+  } catch {}
+}
+
+function startMinerStatusSync() {
+  syncMinerStatus();
+  setInterval(syncMinerStatus, 15000);
+}
+
 function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
@@ -374,7 +410,9 @@ function loadPrefs() {
 }
 
 function savePrefs(prefs) {
-  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {}
 }
 
 function applyTranslations(langCode) {
@@ -392,7 +430,6 @@ function applyTranslations(langCode) {
   setText("dockLibraryLabel", dict.dockLibrary);
   setText("dockSettingsLabel", dict.dockSettings);
   setText("settingsHeading", dict.settingsHeading);
-  setText("dbHeading", `⚙️ ${dict.dbTitle} 🚸`);
   setText("langSectionTitle", dict.langSection);
   setText("langLabel", dict.langLabel);
   setText("animSectionTitle", dict.animSection);
@@ -588,24 +625,63 @@ function toggleFav(id) {
   const favs = new Set(loadFavs());
   if (favs.has(id)) favs.delete(id);
   else favs.add(id);
-  localStorage.setItem(FAVS_KEY, JSON.stringify([...favs]));
+  try {
+    localStorage.setItem(FAVS_KEY, JSON.stringify([...favs]));
+  } catch {}
   renderCatalog(catalogCache);
 }
 
 function readUser() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-  } catch {
-    return null;
+  if (memorySessionUser && memorySessionUser.id) {
+    return memorySessionUser;
   }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.id) {
+        memorySessionUser = parsed;
+        return parsed;
+      }
+    }
+  } catch {}
+  try {
+    if (window.name && window.name.startsWith("GOAT_USER:")) {
+      const parsed = JSON.parse(window.name.slice("GOAT_USER:".length));
+      if (parsed && parsed.id) {
+        memorySessionUser = parsed;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        } catch {}
+        return parsed;
+      }
+    }
+  } catch {}
+  return null;
 }
 
 function writeUser(userObj) {
-  if (userObj) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(userObj));
+  if (userObj && userObj.id) {
+    memorySessionUser = userObj;
+    const serialized = JSON.stringify(userObj);
+    try {
+      localStorage.setItem(STORAGE_KEY, serialized);
+    } catch {}
+    try {
+      window.name = `GOAT_USER:${serialized}`;
+    } catch {}
   } else {
-    localStorage.removeItem(STORAGE_KEY);
+    memorySessionUser = null;
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {}
+    try {
+      if (window.name && window.name.startsWith("GOAT_USER:")) {
+        window.name = "";
+      }
+    } catch {}
   }
+  updateMinerBadge(Boolean(userObj && userObj.miner_enabled));
 }
 
 function switchTab(tabName) {
@@ -650,9 +726,11 @@ function refreshAuthUI() {
   const loginBtn = document.getElementById("settingsLoginBtn");
   const logoutBtn = document.getElementById("settingsLogoutBtn");
   const adminBox = document.getElementById("adminSection");
+  const protectedArea = document.getElementById("catalogProtectedArea");
+  const noticeCard = document.getElementById("authRequiredNotice");
 
   if (titleEl) {
-    titleEl.textContent = isLogged ? user.name || "GoatFiles User" : "GoatFiles Guest";
+    titleEl.textContent = isLogged ? user.name || "GoatList User" : "GoatList Guest";
   }
   if (metaEl) {
     if (isLogged) {
@@ -668,6 +746,11 @@ function refreshAuthUI() {
   if (logoutBtn) logoutBtn.classList.toggle("hidden", !isLogged);
   if (adminBox) adminBox.classList.toggle("hidden", !isAdmin);
 
+  if (protectedArea) protectedArea.classList.toggle("catalog-locked", !isLogged);
+  if (noticeCard) noticeCard.classList.toggle("hidden", isLogged);
+
+  updateMinerBadge(Boolean(isLogged && user.miner_enabled));
+
   const gate = document.getElementById("gateScreen");
   const shell = document.getElementById("shell");
 
@@ -680,9 +763,6 @@ function refreshAuthUI() {
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${activeTab}`);
     });
-    if (activeTab === "library") {
-      loadCatalog();
-    }
   }
 }
 
@@ -748,10 +828,24 @@ async function submitCaptchaFlow({ code, inputEl, errEl, linkBox, captchaBox }) 
     if (linkBox) linkBox.classList.add("hidden");
     if (captchaBox) captchaBox.classList.add("hidden");
     refreshAuthUI();
+    syncMinerStatus();
     switchTab("library");
   } catch (e) {
     if (errEl) errEl.textContent = e.message;
   }
+}
+
+function startGateSession() {
+  beginAuthFlow({
+    linkBox: document.getElementById("gateLinkBox"),
+    captchaBox: document.getElementById("gateCaptchaBox"),
+    botLink: document.getElementById("gateBotLink"),
+    waitText: document.getElementById("gateWaitText"),
+    errEl: document.getElementById("gateErr"),
+    onCode: (c) => {
+      gateSessionCode = c;
+    },
+  });
 }
 
 function initGate() {
@@ -759,27 +853,25 @@ function initGate() {
   const gateStartBtn = document.getElementById("gateStartBtn");
   const gateVerifyBtn = document.getElementById("gateVerifyBtn");
   const gateInput = document.getElementById("gateCaptchaInput");
+  const openGateFromCatalogBtn = document.getElementById("openGateFromCatalogBtn");
 
   if (toSettingsBtn) {
     toSettingsBtn.addEventListener("click", () => {
-      document.getElementById("gateScreen").classList.add("hidden");
-      document.getElementById("shell").classList.remove("hidden");
+      document.getElementById("gateScreen")?.classList.add("hidden");
+      document.getElementById("shell")?.classList.remove("hidden");
       switchTab("settings");
     });
   }
 
   if (gateStartBtn) {
-    gateStartBtn.addEventListener("click", () => {
-      beginAuthFlow({
-        linkBox: document.getElementById("gateLinkBox"),
-        captchaBox: document.getElementById("gateCaptchaBox"),
-        botLink: document.getElementById("gateBotLink"),
-        waitText: document.getElementById("gateWaitText"),
-        errEl: document.getElementById("gateErr"),
-        onCode: (c) => {
-          gateSessionCode = c;
-        },
-      });
+    gateStartBtn.addEventListener("click", startGateSession);
+  }
+
+  if (openGateFromCatalogBtn) {
+    openGateFromCatalogBtn.addEventListener("click", () => {
+      document.getElementById("gateScreen")?.classList.remove("hidden");
+      document.getElementById("shell")?.classList.add("hidden");
+      startGateSession();
     });
   }
 
@@ -853,6 +945,12 @@ function initCatalogControls() {
   const sortSelect = document.getElementById("sortSelect");
 
   if (searchField) {
+    searchField.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+      }
+    });
+
     searchField.addEventListener("input", () => {
       searchTerm = searchField.value.trim();
       if (clearBtn) clearBtn.classList.toggle("hidden", !searchTerm);
