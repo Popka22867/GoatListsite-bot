@@ -222,7 +222,7 @@ window.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => {
       splash.classList.add("leave");
       setTimeout(() => splash.remove(), 350);
-    }, 500);
+    }, 450);
   }
 
   const initialPrefs = loadPrefs();
@@ -524,7 +524,6 @@ function applyPrefs(prefs) {
   if (showCopyEl) showCopyEl.checked = Boolean(prefs.showCopyBtn);
 
   applyTranslations(effectiveLang);
-  refreshAuthUI();
 }
 
 function initAppearanceControls() {
@@ -586,6 +585,7 @@ function initAppearanceControls() {
     };
     savePrefs(next);
     applyPrefs(next);
+    refreshAuthUI();
     if (activeTab === "library") {
       loadCatalog();
     }
@@ -606,6 +606,7 @@ function initAppearanceControls() {
       lastFallbackMsg = "";
       savePrefs(defaultPrefs);
       applyPrefs(defaultPrefs);
+      refreshAuthUI();
       renderCatalog(catalogCache);
       const dict = I18N[defaultPrefs.lang] || I18N.en;
       showToast(dict.resetDone);
@@ -687,6 +688,7 @@ function writeUser(userObj) {
 function switchTab(tabName) {
   activeTab = tabName;
   const user = readUser();
+  const isLogged = Boolean(user && user.id);
   const gate = document.getElementById("gateScreen");
   const shell = document.getElementById("shell");
 
@@ -694,7 +696,7 @@ function switchTab(tabName) {
     btn.classList.toggle("active", btn.dataset.tab === tabName);
   });
 
-  if (tabName === "library" && (!user || !user.id)) {
+  if (tabName === "library" && !isLogged) {
     if (shell) shell.classList.add("hidden");
     if (gate) gate.classList.remove("hidden");
     return;
@@ -728,6 +730,8 @@ function refreshAuthUI() {
   const adminBox = document.getElementById("adminSection");
   const protectedArea = document.getElementById("catalogProtectedArea");
   const noticeCard = document.getElementById("authRequiredNotice");
+  const gate = document.getElementById("gateScreen");
+  const shell = document.getElementById("shell");
 
   if (titleEl) {
     titleEl.textContent = isLogged ? user.name || "GoatList User" : "GoatList Guest";
@@ -751,18 +755,15 @@ function refreshAuthUI() {
 
   updateMinerBadge(Boolean(isLogged && user.miner_enabled));
 
-  const gate = document.getElementById("gateScreen");
-  const shell = document.getElementById("shell");
-
-  if (activeTab === "library" && !isLogged) {
-    if (shell) shell.classList.add("hidden");
-    if (gate) gate.classList.remove("hidden");
-  } else if (isLogged) {
+  if (isLogged) {
     if (gate) gate.classList.add("hidden");
     if (shell) shell.classList.remove("hidden");
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${activeTab}`);
     });
+  } else if (activeTab === "library") {
+    if (shell) shell.classList.add("hidden");
+    if (gate) gate.classList.remove("hidden");
   }
 }
 
@@ -823,7 +824,11 @@ async function submitCaptchaFlow({ code, inputEl, errEl, linkBox, captchaBox }) 
     const data = await parseJsonSafe(res);
     if (!res.ok || !data.ok) throw new Error(data.error || "Неверная капча");
 
-    writeUser(data.user);
+    const normalizedUser = data.user && data.user.id
+      ? data.user
+      : { id: Date.now(), name: "GoatList User" };
+
+    writeUser(normalizedUser);
     if (inputEl) inputEl.value = "";
     if (linkBox) linkBox.classList.add("hidden");
     if (captchaBox) captchaBox.classList.add("hidden");
@@ -887,8 +892,24 @@ function initGate() {
     });
   }
 
+  if (gateInput) {
+    gateInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitCaptchaFlow({
+          code: gateSessionCode,
+          inputEl: gateInput,
+          errEl: document.getElementById("gateErr"),
+          linkBox: document.getElementById("gateLinkBox"),
+          captchaBox: document.getElementById("gateCaptchaBox"),
+        });
+      }
+    });
+  }
+
   const settingsLoginBtn = document.getElementById("settingsLoginBtn");
   const settingsVerifyBtn = document.getElementById("settingsVerifyBtn");
+  const settingsCaptchaInput = document.getElementById("settingsCaptchaInput");
   const settingsLogoutBtn = document.getElementById("settingsLogoutBtn");
 
   if (settingsLoginBtn) {
@@ -910,7 +931,7 @@ function initGate() {
     settingsVerifyBtn.addEventListener("click", () => {
       submitCaptchaFlow({
         code: settingsSessionCode,
-        inputEl: document.getElementById("settingsCaptchaInput"),
+        inputEl: settingsCaptchaInput,
         errEl: document.getElementById("settingsAuthErr"),
         linkBox: document.getElementById("settingsLinkBox"),
         captchaBox: document.getElementById("settingsCaptchaBox"),
