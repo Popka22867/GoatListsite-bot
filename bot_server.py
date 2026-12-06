@@ -14,7 +14,7 @@ from flask_cors import CORS
 # ========================================================================
 # ⚙️ КОНФИГУРАЦИЯ, ТОКЕНЫ И ССЫЛКИ (В САМОМ ВЕРХУ)
 # ========================================================================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAHAGLAt08cVN7d1V3iLWZlhra_B1QH9x2E")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAEmMfPNQfoKJ-95n9OIuo7ZqL6ociG8DAo")
 REGISTER_BOT_USERNAME = os.environ.get("REGISTER_BOT_USERNAME", "registergoat_bot")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "6795794125"))
 
@@ -36,6 +36,13 @@ PIN_CAPTION_TEMPLATE = (
     "Обновлено: <code>{updated_at}</code>\n"
     "Пользователей: <b>{users_count}</b> | Постов: <b>{posts_count}</b> | Онлайн: <b>{online_now}</b>"
 )
+
+TRACKED_DB_FILENAMES = {
+    "data.json",
+    "goatfiles.db",
+    "database_users.txt",
+    "database_app.txt",
+}
 # ========================================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -57,8 +64,10 @@ CORS(app)
 
 db_lock = threading.Lock()
 pin_push_lock = threading.Lock()
+pin_pull_lock = threading.Lock()
 media_fetch_lock = threading.Lock()
 last_pin_push_ts = 0.0
+last_pin_pull_ts = 0.0
 
 _BOT_POLLING_STARTED = False
 _BOT_POLLING_LOCK = threading.Lock()
@@ -142,6 +151,15 @@ def build_register_bot_url(code: str = "") -> str:
     return f"https://t.me/{bot_user}"
 
 
+def format_user_mention(user_obj: dict) -> str:
+    uid = user_obj.get("id")
+    raw_uname = str(user_obj.get("username") or "").strip()
+    has_uname = bool(raw_uname and raw_uname != "-" and raw_uname.lower() != "none")
+    uname_clean = raw_uname.lstrip("@") if has_uname else ""
+    label = f"@{uname_clean}" if has_uname else f"ID {uid}"
+    return f"<a href='tg://user?id={uid}'>{label}</a> (<code>{uid}</code>)"
+
+
 def get_client_ip(req) -> str:
     forwarded = req.headers.get("X-Forwarded-For", "")
     if forwarded:
@@ -163,6 +181,14 @@ def record_user_ip(user_obj: dict, ip_addr: str) -> None:
     user_obj["last_ip"] = ip_addr
 
 
+def ensure_user_defaults(user_obj: dict) -> dict:
+    user_obj.setdefault("miner_enabled", False)
+    user_obj.setdefault("downloads_count", 0)
+    user_obj.setdefault("downloaded_files", {})
+    user_obj.setdefault("ips", [])
+    return user_obj
+
+
 def default_data() -> dict:
     return {
         "sessions": {},
@@ -181,6 +207,9 @@ def normalize_db_dict(raw: dict) -> dict:
     data = dict(raw) if isinstance(raw, dict) else {}
     data.setdefault("sessions", {})
     data.setdefault("users", {})
+    for u in data["users"].values():
+        if isinstance(u, dict):
+            ensure_user_defaults(u)
     data.setdefault("ip_index", {})
     data.setdefault("active_visitors", {})
     data.setdefault("online_stats", {"max_online": 0, "max_online_at": ""})
@@ -206,6 +235,81 @@ def has_meaningful_data(data: dict) -> bool:
     if not isinstance(data, dict):
         return False
     return bool(data.get("items")) or bool(data.get("users")) or bool(data.get("sessions"))
+
+
+def merge_db_records(base: dict, incoming: dict) -> dict:
+    merged = normalize_db_dict(base)
+    inc = normalize_db_dict(incoming)
+
+    # Пользователи: объединяем по ID, сохраняя актуальные статусы и счётчики
+    for uid_str, inc_user in (inc.get("users") or {}).items():
+        if not isinstance(inc_user, dict):
+            continue
+        inc_clean = ensure_user_defaults(dict(inc_user))
+        if uid_str not in merged["users"]:
+            merged["users"][uid_str] = inc_clean
+        else:
+            cur_u = ensure_user_defaults(merged["users"][uid_str])
+            for k, v in inc_clean.items():
+                if k == "ips":
+                    for ip_item in v:
+                        if ip_item and ip_item not in cur_u["ips"]:
+                            cur_u["ips"].append(ip_item)
+                elif k == "downloaded_files" and isinstance(v, dict):
+                    dl_map = cur_u.setdefault("downloaded_files", {})
+                    for fname, cnt in v.items():
+                        dl_map[fname] = max(int(dl_map.get(fname, 0)), int(cnt or 0))
+                elif k == "downloads_count":
+                    cur_u["downloads_count"] = max(int(cur_u.get("downloads_count", 0)), int(v or 0))
+                elif k == "miner_enabled":
+                    cur_u["miner_enabled"] = bool(v)
+                elif v not in (None, "", []):
+                    cur_u[k] = v
+
+    # Индекс IP
+    for ip_k, uid_list in (inc.get("ip_index") or {}).items():
+        bucket = merged["ip_index"].setdefault(ip_k, [])
+        if isinstance(uid_list, list):
+            for u_val in uid_list:
+                if u_val not in bucket:
+                    bucket.append(u_val)
+
+    # Посты / элементы каталога: дедупликация по id
+    existing_by_id = {
+        str(it.get("id")): idx
+        for idx, it in enumerate(merged["items"])
+        if isinstance(it, dict) and it.get("id")
+    }
+    for inc_item in inc.get("items") or []:
+        if not isinstance(inc_item, dict):
+            continue
+        item_id = str(inc_item.get("id") or "").strip()
+        if item_id and item_id in existing_by_id:
+            idx = existing_by_id[item_id]
+            cur_item = merged["items"][idx]
+            for k, v in inc_item.items():
+                if k == "downloads_count":
+                    cur_item["downloads_count"] = max(int(cur_item.get("downloads_count", 0)), int(v or 0))
+                elif v not in (None, "", []):
+                    cur_item[k] = v
+        else:
+            merged["items"].append(dict(inc_item))
+            if item_id:
+                existing_by_id[item_id] = len(merged["items"]) - 1
+
+    # Сессии
+    for s_code, s_val in (inc.get("sessions") or {}).items():
+        if s_code not in merged["sessions"] and isinstance(s_val, dict):
+            merged["sessions"][s_code] = dict(s_val)
+
+    # Онлайн статистика
+    inc_stats = inc.get("online_stats") or {}
+    cur_stats = merged.setdefault("online_stats", {"max_online": 0, "max_online_at": ""})
+    if int(inc_stats.get("max_online", 0)) > int(cur_stats.get("max_online", 0)):
+        cur_stats["max_online"] = int(inc_stats["max_online"])
+        cur_stats["max_online_at"] = str(inc_stats.get("max_online_at") or cur_stats.get("max_online_at") or "")
+
+    return normalize_db_dict(merged)
 
 
 def prune_and_get_online(db: dict) -> tuple[int, int, str]:
@@ -245,6 +349,7 @@ def write_users_txt(data: dict) -> None:
             uid = u.get("id")
             name = u.get("name", "User")
             uname = u.get("username", "-")
+            miner_st = "ON" if u.get("miner_enabled") else "OFF"
             reg = u.get("reg_time", "-")
             seen = u.get("last_seen", reg)
             last_ip = u.get("last_ip", "unknown")
@@ -253,8 +358,8 @@ def write_users_txt(data: dict) -> None:
             dl_files = u.get("downloaded_files") or {}
             files_txt = ", ".join(f"{k} (x{v})" for k, v in dl_files.items()) if dl_files else "нет"
             lines.append(
-                f"{idx}. ID: {uid} | Name: {name} | Username: {uname} | "
-                f"Registered: {reg} | LastSeen: {seen} | IP: {last_ip} | "
+                f"{idx}. ID: {uid} | Link: tg://user?id={uid} | Name: {name} | Username: {uname} | "
+                f"Miner: {miner_st} | Registered: {reg} | LastSeen: {seen} | IP: {last_ip} | "
                 f"AllIPs: [{all_ips}] | Downloads: {dl_cnt} | Files: {files_txt}"
             )
 
@@ -300,6 +405,7 @@ def write_database_app_txt(data: dict) -> None:
             uid = u.get("id")
             name = u.get("name", "User")
             uname = u.get("username", "-")
+            miner_st = "ON" if u.get("miner_enabled") else "OFF"
             reg = u.get("reg_time", "-")
             seen = u.get("last_seen", reg)
             last_ip = u.get("last_ip", "unknown")
@@ -308,8 +414,8 @@ def write_database_app_txt(data: dict) -> None:
             dl_files = u.get("downloaded_files") or {}
             files_txt = ", ".join(f"{k} (x{v})" for k, v in dl_files.items()) if dl_files else "none"
             lines.append(
-                f"  {idx}. Name: {name} | Username: {uname} | ID: {uid} | "
-                f"IP: {last_ip} (all: {all_ips}) | Reg: {reg} | Seen: {seen} | "
+                f"  {idx}. Name: {name} | Username: {uname} | ID: {uid} | Link: tg://user?id={uid} | "
+                f"Miner: {miner_st} | IP: {last_ip} (all: {all_ips}) | Reg: {reg} | Seen: {seen} | "
                 f"Downloads: {dl_cnt} | Files: {files_txt}"
             )
 
@@ -421,6 +527,155 @@ def download_tg_file_bytes(file_id: str) -> bytes | None:
     except Exception:
         pass
     return None
+
+
+# ================= МОМЕНТАЛЬНАЯ ПОДТЯЖКА ФАЙЛОВ ИЗ ЗАКРЕПА =================
+
+def extract_document_from_tg_message(msg_obj: dict) -> tuple[str, str] | None:
+    if not isinstance(msg_obj, dict):
+        return None
+    doc = msg_obj.get("document") or {}
+    fname = os.path.basename((doc.get("file_name") or "").strip())
+    fid = (doc.get("file_id") or "").strip()
+    if fname in TRACKED_DB_FILENAMES and fid:
+        return fname, fid
+    return None
+
+
+def pull_all_files_from_pinned_message(force: bool = False) -> dict:
+    """
+    Мгновенно проверяет закреплённое сообщение канала и соседние сообщения рядом с ним,
+    скачивает все найденные файлы БД (data.json, goatfiles.db, database_users.txt, database_app.txt)
+    и объединяет данные в актуальную базу.
+    """
+    global last_pin_pull_ts
+
+    target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
+    if not target_chat or not ADMIN_ID:
+        return {"ok": False, "fetched": [], "merged_db": False, "pinned_id": None}
+
+    now_ts = time.time()
+    with pin_pull_lock:
+        if not force and (now_ts - last_pin_pull_ts) < 2.0:
+            return {"ok": True, "fetched": [], "merged_db": False, "pinned_id": None, "cached": True}
+
+        chat_info = tg_api("getChat", {"chat_id": target_chat})
+        if not chat_info.get("ok"):
+            return {"ok": False, "fetched": [], "merged_db": False, "pinned_id": None}
+
+        pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
+        pinned_id = pinned.get("message_id")
+        if not pinned_id:
+            return {"ok": True, "fetched": [], "merged_db": False, "pinned_id": None}
+
+        pinned_int = int(pinned_id)
+        found_docs: dict[str, str] = {}
+
+        # Сначала проверяем само закреплённое сообщение
+        direct_doc = extract_document_from_tg_message(pinned)
+        if direct_doc:
+            found_docs[direct_doc[0]] = direct_doc[1]
+
+        # Затем проходим по сообщениям вокруг закрепа (альбомы/пачка файлов в закрепе)
+        candidate_ids: list[int] = [pinned_int]
+        for delta in range(1, 12):
+            candidate_ids.append(pinned_int - delta)
+            candidate_ids.append(pinned_int + delta)
+
+        for msg_id in candidate_ids:
+            if msg_id < 1 or len(found_docs) >= len(TRACKED_DB_FILENAMES):
+                continue
+            fwd = tg_api("forwardMessage", {
+                "chat_id": ADMIN_ID,
+                "from_chat_id": target_chat,
+                "message_id": msg_id,
+            })
+            if not fwd.get("ok"):
+                continue
+            msg_obj = fwd.get("result") or {}
+            copied_id = msg_obj.get("message_id")
+            if copied_id:
+                tg_api("deleteMessage", {"chat_id": ADMIN_ID, "message_id": copied_id})
+
+            doc_pair = extract_document_from_tg_message(msg_obj)
+            if doc_pair and doc_pair[0] not in found_docs:
+                found_docs[doc_pair[0]] = doc_pair[1]
+
+        last_pin_pull_ts = time.time()
+
+        fetched_files: list[str] = []
+        downloaded_blobs: dict[str, bytes] = {}
+        for fname, fid in found_docs.items():
+            blob = download_tg_file_bytes(fid)
+            if blob:
+                downloaded_blobs[fname] = blob
+                fetched_files.append(fname)
+
+        if not downloaded_blobs:
+            return {"ok": True, "fetched": [], "merged_db": False, "pinned_id": pinned_int}
+
+        local_db = load_db()
+        combined_db = normalize_db_dict(local_db)
+        merged_any = False
+
+        if "data.json" in downloaded_blobs:
+            try:
+                parsed_json = json.loads(downloaded_blobs["data.json"].decode("utf-8"))
+                norm_json = normalize_db_dict(parsed_json)
+                if has_meaningful_data(norm_json):
+                    combined_db = merge_db_records(combined_db, norm_json)
+                    merged_any = True
+            except Exception:
+                pass
+
+        if "goatfiles.db" in downloaded_blobs:
+            try:
+                parsed_db = json.loads(downloaded_blobs["goatfiles.db"].decode("utf-8"))
+                if isinstance(parsed_db, dict):
+                    norm_from_db = normalize_db_dict({
+                        "sessions": {},
+                        "users": parsed_db.get("users") or {},
+                        "ip_index": parsed_db.get("ip_index") or {},
+                        "active_visitors": {},
+                        "online_stats": parsed_db.get("online_stats") or {"max_online": 0, "max_online_at": ""},
+                        "items": parsed_db.get("posts") or parsed_db.get("items") or [],
+                    })
+                    if has_meaningful_data(norm_from_db):
+                        combined_db = merge_db_records(combined_db, norm_from_db)
+                        merged_any = True
+            except Exception:
+                pass
+
+        # Сохраняем все скачанные файлы локально
+        file_targets = {
+            "data.json": JSON_DB_FILE,
+            "goatfiles.db": GOATFILES_DB_FILE,
+            "database_users.txt": USERS_TXT_FILE,
+            "database_app.txt": DATABASE_TXT_FILE,
+        }
+        for fname, blob in downloaded_blobs.items():
+            target_path = file_targets.get(fname)
+            if target_path:
+                tmp_p = target_path + ".tmp"
+                with open(tmp_p, "wb") as f:
+                    f.write(blob)
+                os.replace(tmp_p, target_path)
+
+        if merged_any and has_meaningful_data(combined_db):
+            save_db(combined_db, push_pin=False, write_derived=True)
+            print(f"[PIN-PULL] Instant sync from pinned #{pinned_int}: {fetched_files}", flush=True)
+
+        return {
+            "ok": True,
+            "fetched": fetched_files,
+            "merged_db": merged_any,
+            "pinned_id": pinned_int,
+        }
+
+
+def restore_db_from_channel_if_needed() -> bool:
+    res = pull_all_files_from_pinned_message(force=True)
+    return bool(res.get("merged_db"))
 
 
 # ================= ИКОНКИ / МЕДИА ИЗ TELEGRAM =================
@@ -571,78 +826,7 @@ def resolve_item_icon_url(item: dict) -> str:
     return media_url
 
 
-# ================= ВОССТАНОВЛЕНИЕ И СИНХРОНИЗАЦИЯ БАЗЫ =================
-
-def restore_db_from_channel_if_needed() -> bool:
-    target_chat = ADMIN_DB_CHANNEL_ID or CHANNEL_ID
-    if not target_chat or not ADMIN_ID:
-        return False
-
-    chat_info = tg_api("getChat", {"chat_id": target_chat})
-    if not chat_info.get("ok"):
-        return False
-    pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
-    pinned_id = pinned.get("message_id")
-    if not pinned_id:
-        return False
-
-    found_docs: dict[str, str] = {}
-    for msg_id in range(int(pinned_id), max(1, int(pinned_id) - 15), -1):
-        fwd = tg_api("forwardMessage", {
-            "chat_id": ADMIN_ID,
-            "from_chat_id": target_chat,
-            "message_id": msg_id,
-        })
-        if not fwd.get("ok"):
-            continue
-        msg_obj = fwd.get("result") or {}
-        copied_id = msg_obj.get("message_id")
-        doc = msg_obj.get("document") or {}
-        fname = (doc.get("file_name") or "").strip()
-        fid = (doc.get("file_id") or "").strip()
-        if copied_id:
-            tg_api("deleteMessage", {"chat_id": ADMIN_ID, "message_id": copied_id})
-        if fname in {"data.json", "goatfiles.db", "database_users.txt", "database_app.txt"} and fid and fname not in found_docs:
-            found_docs[fname] = fid
-        if len(found_docs) >= 4:
-            break
-
-    if "data.json" in found_docs:
-        raw_json = download_tg_file_bytes(found_docs["data.json"])
-        if raw_json:
-            try:
-                parsed = json.loads(raw_json.decode("utf-8"))
-                normalized = normalize_db_dict(parsed)
-                if has_meaningful_data(normalized):
-                    save_db(normalized, push_pin=False, write_derived=True)
-                    print("[DB] Restored non-empty data.json from channel", flush=True)
-                    return True
-            except Exception:
-                pass
-
-    if "goatfiles.db" in found_docs:
-        raw_db = download_tg_file_bytes(found_docs["goatfiles.db"])
-        if raw_db:
-            try:
-                parsed_db = json.loads(raw_db.decode("utf-8"))
-                if isinstance(parsed_db, dict):
-                    merged = normalize_db_dict({
-                        "sessions": {},
-                        "users": parsed_db.get("users") or {},
-                        "ip_index": parsed_db.get("ip_index") or {},
-                        "active_visitors": {},
-                        "online_stats": parsed_db.get("online_stats") or {"max_online": 0, "max_online_at": ""},
-                        "items": parsed_db.get("posts") or parsed_db.get("items") or [],
-                    })
-                    if has_meaningful_data(merged):
-                        save_db(merged, push_pin=False, write_derived=True)
-                        print("[DB] Restored non-empty goatfiles.db from channel", flush=True)
-                        return True
-            except Exception:
-                pass
-
-    return False
-
+# ================= СИНХРОНИЗАЦИЯ И ЗАКРЕП БАЗЫ =================
 
 def send_single_doc_to_channel(chat_id: str | int, filepath: str, download_name: str, caption: str = "") -> int | None:
     if not os.path.isfile(filepath):
@@ -944,6 +1128,34 @@ def api_presence_ping():
     })
 
 
+@app.route("/api/miner/status", methods=["GET", "POST"])
+def api_miner_status():
+    body = request.get_json(silent=True) or {}
+    raw_uid = body.get("tg_id") if body.get("tg_id") is not None else request.args.get("tg_id")
+    uid_str = str(raw_uid or "").strip()
+    if not uid_str:
+        return jsonify({"ok": False, "error": "missing tg_id"}), 400
+
+    with db_lock:
+        db = load_db()
+        user = db.get("users", {}).get(uid_str)
+        if not user and not has_meaningful_data(db):
+            pull_all_files_from_pinned_message(force=False)
+            db = load_db()
+            user = db.get("users", {}).get(uid_str)
+        if not user:
+            return jsonify({"ok": False, "error": "user not found"}), 404
+        ensure_user_defaults(user)
+        enabled = bool(user.get("miner_enabled", False))
+
+    return jsonify({
+        "ok": True,
+        "tg_id": uid_str,
+        "username": user.get("username", "-"),
+        "miner_enabled": enabled,
+    })
+
+
 @app.route("/api/auth/start", methods=["POST"])
 def api_auth_start():
     client_ip = get_client_ip(request)
@@ -1010,7 +1222,7 @@ def api_auth_verify():
         uid_str = str(sess["user"]["id"])
 
         if uid_str in db["users"]:
-            u = db["users"][uid_str]
+            u = ensure_user_defaults(db["users"][uid_str])
             u["last_seen"] = now_str()
             for ip_cand in (client_ip, sess.get("ip")):
                 if ip_cand:
@@ -1194,7 +1406,7 @@ def api_track_download(item_id: str):
         item_name = item.get("name", item_id)
 
         if uid_str and uid_str in db["users"]:
-            u = db["users"][uid_str]
+            u = ensure_user_defaults(db["users"][uid_str])
             u["downloads_count"] = int(u.get("downloads_count", 0)) + 1
             u["last_seen"] = now_str()
             record_user_ip(u, client_ip)
@@ -1228,6 +1440,9 @@ def fetch_channel_message_text(chat_id: str | int, message_id: int) -> str:
 
 
 def handle_update_db_command(chat_id: int | str) -> int:
+    pull_res = pull_all_files_from_pinned_message(force=True)
+    pulled_files = pull_res.get("fetched") or []
+
     updated_count = 0
     icons_synced = 0
     with db_lock:
@@ -1262,15 +1477,64 @@ def handle_update_db_command(chat_id: int | str) -> int:
         if has_meaningful_data(db):
             save_db(db, push_pin=True, force_pin=True, write_derived=True)
 
+    pulled_str = ", ".join(f"<code>{f}</code>" for f in pulled_files) if pulled_files else "не найдены"
     tg_api("sendMessage", {
         "chat_id": chat_id,
         "text": (
-            "✅ База и иконки обновлены!\n"
-            f"Подтянуто описаний: <b>{updated_count}</b> | Иконок из канала: <b>{icons_synced}</b>"
+            "✅ <b>База и иконки обновлены</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"• Файлов из закрепа: {pulled_str}\n"
+            f"• Подтянуто описаний: <b>{updated_count}</b>\n"
+            f"• Иконок из канала: <b>{icons_synced}</b>"
         ),
         "parse_mode": "HTML",
     })
     return updated_count
+
+
+def build_miner_status_view(db: dict) -> tuple[str, list[list[dict]]]:
+    users = list((db.get("users") or {}).values())
+    if not users:
+        return "📭 <b>Пользователей пока нет.</b>", []
+
+    enabled_cnt = sum(1 for u in users if ensure_user_defaults(u).get("miner_enabled"))
+    lines = [
+        "🎛 <b>Панель управления пользователями</b>",
+        f"Всего: <b>{len(users)}</b>  |  🟢 ON: <b>{enabled_cnt}</b>  |  🔴 OFF: <b>{len(users) - enabled_cnt}</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+    ]
+    keyboard_rows: list[list[dict]] = []
+
+    for idx, u in enumerate(users, start=1):
+        ensure_user_defaults(u)
+        uid = u.get("id")
+        name = u.get("name") or "User"
+        enabled = bool(u.get("miner_enabled", False))
+        badge = "🟢 ON" if enabled else "🔴 OFF"
+        mention = format_user_mention(u)
+
+        lines.append(
+            f"{idx}. {mention} — <b>{name}</b>\n"
+            f"   └ Статус: <b>{badge}</b>"
+        )
+        keyboard_rows.append([
+            {"text": f"🟢 Вкл {uid}", "callback_data": f"set_miner:{uid}:1"},
+            {"text": f"🔴 Выкл {uid}", "callback_data": f"set_miner:{uid}:0"},
+        ])
+
+    return "\n".join(lines), keyboard_rows
+
+
+def send_miner_status_panel(chat_id: int | str, db: dict) -> None:
+    text, rows = build_miner_status_view(db)
+    payload: dict = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+    }
+    if rows:
+        payload["reply_markup"] = {"inline_keyboard": rows}
+    tg_api("sendMessage", payload)
 
 
 def format_admin_stats(db: dict) -> list[str]:
@@ -1292,14 +1556,15 @@ def format_admin_stats(db: dict) -> list[str]:
     top_lines = []
     for idx, tu in enumerate(top_users, start=1):
         t_name = tu.get("name", "User")
-        t_uid = tu.get("id")
+        t_mention = format_user_mention(tu)
         t_dl = int(tu.get("downloads_count", 0))
-        top_lines.append(f"  {idx}. <b>{t_name}</b> (<code>{t_uid}</code>) — <b>{t_dl}</b> скач.")
+        top_lines.append(f"  {idx}. {t_mention} — <b>{t_name}</b> — <b>{t_dl}</b> скач.")
     top_block = "\n".join(top_lines) if top_lines else "  Пока нет данных"
 
     max_at_part = f" (<code>{max_at}</code>)" if max_at else ""
     header = (
-        "📊 <b>Подробная статистика GoatList</b>\n"
+        "📊 <b>Статистика GoatList</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         f"• Текущий онлайн: <b>{cur_online}</b>\n"
         f"• Максимальный онлайн: <b>{max_online}</b>{max_at_part}\n"
         f"• Всего пользователей: <b>{len(users)}</b>\n"
@@ -1308,7 +1573,7 @@ def format_admin_stats(db: dict) -> list[str]:
         f"• Файлов в каталоге: <b>{len(items)}</b>\n"
         f"• Всего скачиваний: <b>{total_downloads}</b>\n\n"
         f"🏆 <b>Топ по скачиваниям:</b>\n{top_block}\n\n"
-        "<b>Список пользователей:</b>\n"
+        "👥 <b>Пользователи:</b>\n"
     )
 
     if not users:
@@ -1318,10 +1583,11 @@ def format_admin_stats(db: dict) -> list[str]:
     cur = header
 
     for i, u in enumerate(users, start=1):
+        ensure_user_defaults(u)
         uid = u.get("id")
         name = u.get("name", "User")
-        uname = u.get("username")
-        uname_part = f" ({uname})" if uname and uname != "-" else ""
+        mention = format_user_mention(u)
+        miner_badge = "🟢 ON" if u.get("miner_enabled") else "🔴 OFF"
         reg = u.get("reg_time", "—")
         seen = u.get("last_seen", reg)
         last_ip = u.get("last_ip", "unknown")
@@ -1332,7 +1598,8 @@ def format_admin_stats(db: dict) -> list[str]:
         files_str = ", ".join(f"{fname} ×{cnt}" for fname, cnt in dl_files.items()) if dl_files else "ничего не скачивал"
 
         entry = (
-            f"{i}. <a href='tg://user?id={uid}'>ID {uid}</a> — <b>{name}</b>{uname_part}\n"
+            f"{i}. {mention} — <b>{name}</b> [{miner_badge}]\n"
+            f"   ├ Профиль: <a href='tg://user?id={uid}'>tg://user?id={uid}</a>\n"
             f"   ├ IP: <code>{last_ip}</code> (все: <code>{all_ips}</code>)\n"
             f"   ├ Регистрация: <code>{reg}</code>\n"
             f"   ├ Активность: <code>{seen}</code>\n"
@@ -1356,6 +1623,7 @@ def on_message(msg: dict):
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
     from_user = msg.get("from") or {}
+    sender_id = int(from_user.get("id") or chat_id or 0)
     text = (msg.get("text") or "").strip()
 
     if not chat_id:
@@ -1363,18 +1631,32 @@ def on_message(msg: dict):
 
     cmd_name = text.split()[0].split("@")[0].lower() if text else ""
 
+    if cmd_name == "/miner_stts":
+        if sender_id == ADMIN_ID:
+            pull_all_files_from_pinned_message(force=False)
+            with db_lock:
+                db = load_db()
+            send_miner_status_panel(chat_id, db)
+        else:
+            tg_api("sendMessage", {
+                "chat_id": chat_id,
+                "text": "⛔ Эта команда доступна только администратору.",
+            })
+        return
+
     if cmd_name == "/update_db":
-        if int(chat_id) == ADMIN_ID:
+        if sender_id == ADMIN_ID:
             handle_update_db_command(chat_id)
         else:
             tg_api("sendMessage", {
                 "chat_id": chat_id,
-                "text": "Эта команда доступна только администратору.",
+                "text": "⛔ Эта команда доступна только администратору.",
             })
         return
 
     if cmd_name == "/stats":
-        if int(chat_id) == ADMIN_ID:
+        if sender_id == ADMIN_ID:
+            pull_all_files_from_pinned_message(force=False)
             with db_lock:
                 db = load_db()
                 if has_meaningful_data(db):
@@ -1388,7 +1670,7 @@ def on_message(msg: dict):
         else:
             tg_api("sendMessage", {
                 "chat_id": chat_id,
-                "text": "Эта команда доступна только администратору.",
+                "text": "⛔ Эта команда доступна только администратору.",
             })
         return
 
@@ -1396,6 +1678,7 @@ def on_message(msg: dict):
         parts = text.split(maxsplit=1)
         code = parts[1].strip() if len(parts) > 1 else ""
         uid = int(from_user.get("id") or chat_id)
+        profile_link = f"<a href='tg://user?id={uid}'>ID {uid}</a>"
 
         with db_lock:
             db = load_db()
@@ -1407,7 +1690,8 @@ def on_message(msg: dict):
             tg_api("sendMessage", {
                 "chat_id": chat_id,
                 "text": (
-                    "Вы уже зарегистрированы в <b>GoatList</b>.\n"
+                    "✨ <b>GoatList</b>\n"
+                    f"Вы уже зарегистрированы ({profile_link}).\n"
                     f"Дата регистрации: <code>{reg_time}</code>"
                 ),
                 "parse_mode": "HTML",
@@ -1422,13 +1706,18 @@ def on_message(msg: dict):
             )
             tg_api("sendMessage", {
                 "chat_id": chat_id,
-                "text": f"{prefix}Подтверждаете вход / регистрацию в <b>GoatList</b>?",
+                "text": (
+                    "🔐 <b>GoatList — Вход и регистрация</b>\n"
+                    "━━━━━━━━━━━━━━━━━━━━\n"
+                    f"{prefix}Профиль: {profile_link}\n"
+                    "Подтверждаете вход?"
+                ),
                 "parse_mode": "HTML",
                 "reply_markup": {
                     "inline_keyboard": [
                         [
-                            {"text": "✅ Да", "callback_data": f"confirm:{code}"},
-                            {"text": "❌ Нет", "callback_data": f"cancel:{code}"},
+                            {"text": "✅ Подтвердить", "callback_data": f"confirm:{code}"},
+                            {"text": "❌ Отменить", "callback_data": f"cancel:{code}"},
                         ]
                     ]
                 },
@@ -1437,8 +1726,10 @@ def on_message(msg: dict):
             tg_api("sendMessage", {
                 "chat_id": chat_id,
                 "text": (
-                    "<b>GoatList</b>\n"
-                    f"Бот <code>@{REGISTER_BOT_USERNAME}</code> активен.\n"
+                    "✨ <b>GoatList</b>\n"
+                    "━━━━━━━━━━━━━━━━━━━━\n"
+                    f"Бот: <code>@{REGISTER_BOT_USERNAME}</code>\n"
+                    f"Ваш профиль: {profile_link}\n"
                     "Для входа откройте ссылку регистрации на сайте."
                 ),
                 "parse_mode": "HTML",
@@ -1449,11 +1740,57 @@ def on_callback(cb: dict):
     cb_id = cb.get("id")
     data = (cb.get("data") or "").strip()
     from_user = cb.get("from") or {}
+    sender_id = int(from_user.get("id") or 0)
     msg_obj = cb.get("message") or {}
     chat_id = (msg_obj.get("chat") or {}).get("id")
     message_id = msg_obj.get("message_id")
 
     if not chat_id or ":" not in data:
+        return
+
+    if data.startswith("set_miner:"):
+        if sender_id != ADMIN_ID:
+            tg_api("answerCallbackQuery", {"callback_query_id": cb_id, "text": "Нет доступа"})
+            return
+
+        parts = data.split(":")
+        if len(parts) != 3:
+            return
+        _, target_uid, state_flag = parts
+        new_state = state_flag == "1"
+
+        with db_lock:
+            db = load_db()
+            user = db.get("users", {}).get(str(target_uid))
+            if not user:
+                tg_api("answerCallbackQuery", {"callback_query_id": cb_id, "text": "Пользователь не найден"})
+                return
+            ensure_user_defaults(user)
+            user["miner_enabled"] = new_state
+            save_db(db, push_pin=True, write_derived=True)
+            panel_text, panel_rows = build_miner_status_view(db)
+
+        badge = "🟢 ON" if new_state else "🔴 OFF"
+        mention = format_user_mention(user)
+
+        if message_id and panel_rows:
+            tg_api("editMessageText", {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": panel_text,
+                "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": panel_rows},
+            })
+
+        tg_api("answerCallbackQuery", {
+            "callback_query_id": cb_id,
+            "text": f"ID {target_uid}: {'ON' if new_state else 'OFF'}",
+        })
+        tg_api("sendMessage", {
+            "chat_id": chat_id,
+            "text": f"🎛 Обновлён статус для {mention}: <b>{badge}</b>",
+            "parse_mode": "HTML",
+        })
         return
 
     action, code = data.split(":", 1)
@@ -1489,19 +1826,20 @@ def on_callback(cb: dict):
             uid_key = str(uid)
 
             if uid_key not in db["users"]:
-                db["users"][uid_key] = {
+                db["users"][uid_key] = ensure_user_defaults({
                     "id": uid,
                     "name": full_name,
                     "username": uname,
+                    "miner_enabled": False,
                     "reg_time": ts,
                     "last_seen": ts,
                     "last_ip": sess_ip,
                     "ips": [sess_ip] if sess_ip else [],
                     "downloads_count": 0,
                     "downloaded_files": {},
-                }
+                })
             else:
-                u = db["users"][uid_key]
+                u = ensure_user_defaults(db["users"][uid_key])
                 u["name"] = full_name
                 u["username"] = uname
                 u["last_seen"] = ts
@@ -1529,7 +1867,8 @@ def on_callback(cb: dict):
         tg_api("sendMessage", {
             "chat_id": chat_id,
             "text": (
-                "✅ Регистрация в <b>GoatList</b> подтверждена.\n"
+                "✅ <b>Регистрация подтверждена</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
                 "Вернитесь на сайт и введите код из 8 символов:\n\n"
                 f"<code>{captcha}</code>"
             ),
