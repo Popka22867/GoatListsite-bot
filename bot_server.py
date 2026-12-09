@@ -14,7 +14,7 @@ from flask_cors import CORS
 # ========================================================================
 # ⚙️ КОНФИГУРАЦИЯ И ЧАТ/КАНАЛ
 # ========================================================================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAEmMfPNQfoKJ-95n9OIuo7ZqL6ociG8DAo")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "9186799921:AAENDPDLgZ4wlbabxryMcl3IQJfiQUAuX58")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "6795794125"))
 
 # Ссылка tg://chat?id=4364950604 соответствует супергруппе -1004364950604 в Bot API
